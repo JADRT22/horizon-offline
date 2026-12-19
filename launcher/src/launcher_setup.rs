@@ -97,6 +97,7 @@ impl Launcher {
             settings_query_focused: false,
             offline_account_input: line_edit::LineEdit::new(String::new(), 32, 24),
             offline_account_input_focus: cx.focus_handle(),
+            offline_account_input_focused: false,
             whats_new_open: None,
             settings_marked: 0,
             version_menu: false,

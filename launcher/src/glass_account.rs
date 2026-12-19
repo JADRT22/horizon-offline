@@ -300,26 +300,46 @@ impl Launcher {
         // Add form
         let add_name = self.offline_account_input.text().to_string();
         let _ = add_name;
+        let focused = self.offline_account_input_focused;
         let input_el = div()
+            .id("offline-account-input")
+            .track_focus(&self.offline_account_input_focus)
+            .child(crate::pad_nav::field(&self.offline_account_input_focus))
             .h(px(36.))
             .px(px(10.))
             .rounded(px(radius::ROW))
-            .bg(white(0.06))
+            .bg(white(if focused { 0.11 } else { 0.06 }))
             .border_1()
-            .border_color(white(ui::edge::REST))
+            .border_color(if focused {
+                ui::color(horizon_theme::glass::ACCENT).opacity(0.7)
+            } else {
+                white(ui::edge::REST)
+            })
             .flex()
             .items_center()
+            .cursor_text()
             .child(line_edit::content(
                 &self.offline_account_input,
                 &t,
-                false,
+                focused,
                 false,
                 false,
                 tr("Player name"),
             ))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                window.focus(&this.offline_account_input_focus, cx);
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let key = line_edit::handle(&mut this.offline_account_input, ev, cx);
-                match key {
+                match line_edit::handle(&mut this.offline_account_input, ev, cx) {
+                    line_edit::Key::Pass => return,
+                    line_edit::Key::Escape => {
+                        if this.offline_account_input.text().is_empty() {
+                            window.blur(cx);
+                        } else {
+                            this.offline_account_input.set(String::new());
+                        }
+                    }
                     line_edit::Key::Enter => {
                         let name = this.offline_account_input.text().to_string();
                         let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
@@ -329,15 +349,12 @@ impl Launcher {
                         }
                         cx.notify();
                     }
-                    line_edit::Key::Escape => {
-                        this.offline_account_input.set(String::new());
-                        cx.notify();
-                    }
                     _ => {}
                 }
                 cx.stop_propagation();
-            }))
-            .track_focus(&self.offline_account_input_focus);
+                cx.notify();
+            }));
+        let input_el = line_edit::mouse(input_el, cx, |this| &mut this.offline_account_input);
 
         let add_btn = ui::button(
             "offline-add".into(),

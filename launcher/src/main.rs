@@ -278,6 +278,7 @@ struct Launcher {
     /// Offline (cracked) account name being typed in the Account page.
     offline_account_input: line_edit::LineEdit,
     offline_account_input_focus: FocusHandle,
+    offline_account_input_focused: bool,
     /// The tags whose "What's new" the glass Versions page shows open; None is the newest's.
     whats_new_open: Option<std::collections::HashSet<String>>,
     /// The section the glass Settings list marked when last drawn (`glass_settings`).
