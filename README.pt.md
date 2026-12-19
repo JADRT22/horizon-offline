@@ -47,6 +47,10 @@ A conta offline tem prioridade sobre contas Microsoft e o modo offline do desenv
 - **Skins personalizadas** não são suportadas — apenas os modelos classic e slim.
 - Contas offline usam um UUID determinístico derivado do nome do jogador.
 
+### Quer skins personalizadas vinculadas ao seu nick?
+
+Este fork não suporta isso. Use o **[Elyhorizon](https://github.com/kkerneldev/Elyhorizon)**: um fork do Horizon com contas grátis do **[Ely.by](https://ely.by/)**. Você cria uma conta grátis, escolhe um nick e uma skin, e a skin aparece no jogo. Releases: https://github.com/kkerneldev/Elyhorizon/releases
+
 ### Referência da CLI
 
 ```

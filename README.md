@@ -47,6 +47,10 @@ The offline account takes priority over Microsoft accounts and developer-offline
 - **Custom skins** are not supported — only the classic and slim models.
 - Offline accounts use a deterministic UUID derived from the player name.
 
+### Want custom skins linked to your nickname?
+
+This fork does not support that. Use **[Elyhorizon](https://github.com/kkerneldev/Elyhorizon)** instead: a fork of Horizon with free **[Ely.by](https://ely.by/)** accounts. You create a free account, pick a nickname and a skin, and the skin shows in game. Releases: https://github.com/kkerneldev/Elyhorizon/releases
+
 ### CLI reference
 
 ```
