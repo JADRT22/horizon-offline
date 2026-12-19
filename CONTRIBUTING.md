@@ -1,5 +1,21 @@
 Languages: [English](CONTRIBUTING.md) · [Português](CONTRIBUTING.pt.md)
 
-> **Note:** This repository is a personal fork that adds offline (cracked) account support for playing without owning Minecraft: Java Edition. It is not meant to receive contributions that support or improve the cracked/offline play path.
->
-> If you want to contribute to Horizon (bug fixes, features, parity, docs), please contribute to the **original** project instead: [horizon-rust/horizon](https://github.com/horizon-rust/horizon). Issues and pull requests opened here that aim to support the cracked version will be closed.
+# Contributing to this fork
+
+This repository is a **personal fork** of [Horizon](https://github.com/horizon-rust/horizon). It does not aim to be a separate project.
+
+## What this fork does
+
+- It adds an **offline (cracked) play bypass**. You can play without owning Minecraft: Java Edition.
+- It does not change the game, the server, or the vanilla behaviour.
+- It does not add new features to Horizon itself.
+
+## Where to contribute
+
+- **Contribute to the original project**, not here. Bug fixes, features, parity work, docs and improvements belong in [horizon-rust/horizon](https://github.com/horizon-rust/horizon).
+- **Issues and pull requests opened here that support or improve the cracked/offline play path will be closed.**
+- **Reports about the bypass itself** (for example, the offline account input or the offline launch flow) are welcome in this repository.
+
+## Why
+
+The goal of this fork is only to let a single person play offline. It is not a replacement for Horizon. Keeping contributions in the original project keeps the community and the codebase in one place.
