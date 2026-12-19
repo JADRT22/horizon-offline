@@ -54,11 +54,7 @@ impl Launcher {
                 let offline_account =
                     horizon_launcher::offline_accounts::OfflineAccounts::load().selected().cloned();
                 if let Some(acc) = &offline_account {
-                    cmd.arg("--username").arg(&acc.name);
-                    cmd.arg("--uuid")
-                        .arg(horizon_launcher::offline_accounts::OfflineAccounts::offline_uuid(
-                            &acc.name,
-                        ));
+                    cmd.arg("--name").arg(&acc.name);
                     self.client_error = Some(format!("Playing offline as {}.", acc.name));
                 } else {
                     self.client_error = Some(

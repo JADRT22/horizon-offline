@@ -50,9 +50,7 @@ pub fn client_as(tag: &str, who: Option<&str>) -> Result<Command, String> {
     } else {
         let offline_account = crate::offline_accounts::OfflineAccounts::load().selected().cloned();
         if let Some(acc) = &offline_account {
-            cmd.arg("--username").arg(&acc.name);
-            cmd.arg("--uuid")
-                .arg(crate::offline_accounts::OfflineAccounts::offline_uuid(&acc.name));
+            cmd.arg("--name").arg(&acc.name);
             eprintln!("Playing offline as {}.", acc.name);
         } else {
             eprintln!("Playing offline (no Microsoft account that owns Minecraft: Java Edition).");
