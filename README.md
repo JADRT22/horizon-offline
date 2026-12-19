@@ -5,6 +5,8 @@ Play on existing worlds and servers — online or offline.
 
 [Repository](https://github.com/JADRT22/horizon-offline) · [Releases](https://github.com/JADRT22/horizon-offline/releases)
 
+Languages: [English](README.md) · [Português](README.pt.md)
+
 ---
 
 ## What is this?

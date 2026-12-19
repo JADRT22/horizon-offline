@@ -1,5 +1,7 @@
 # Contributing to Horizon
 
+Languages: [English](CONTRIBUTING.md) · [Português](CONTRIBUTING.pt.md)
+
 Thanks for helping. Horizon is Minecraft: Java Edition 26.3 rewritten in Rust, and the one rule that shapes
 everything is that **it plays like vanilla**: first exactly like it, then better where players gain from it
 ([vanilla first, then better](#vanilla-first-then-better)). This page is the short version of how we work; questions are
