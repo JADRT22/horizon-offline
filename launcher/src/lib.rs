@@ -1,10 +1,10 @@
 //! The launcher's core, shared by the GUI, the CLI and the MCP server.
 pub mod account;
-pub mod offline_accounts;
 pub mod agents;
 pub mod backend;
 pub mod browser;
 pub mod build_import;
+pub mod cli_path;
 pub mod data_location;
 pub mod datapacks;
 pub mod desktop;
@@ -31,6 +31,7 @@ pub mod instances_mrpack;
 pub mod java;
 pub mod java_launch;
 pub mod launch;
+pub mod launcher_log;
 pub mod loaders;
 #[cfg(target_os = "macos")]
 mod mac_update;
@@ -67,6 +68,7 @@ pub mod themes;
 pub mod uninstall_aside;
 pub mod update_handoff;
 pub mod update_recovery;
+pub mod version_groups;
 pub mod wardrobe;
 #[cfg(windows)]
 mod windows_runtime;

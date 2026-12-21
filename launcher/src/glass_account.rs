@@ -13,30 +13,17 @@ impl Launcher {
         let wide = self.window_width >= crate::glass_home::WIDE;
         // Signed out, "who plays" would only repeat the Microsoft card's call to sign in.
         if self.accounts.selected().is_none() {
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(self.glass_microsoft_card(cx).w_full())
-                .child(self.glass_offline_accounts_card(cx).w_full());
+            return div().child(self.glass_microsoft_card(cx).w_full());
         }
         let left = self.glass_who_plays();
         let right = self.glass_microsoft_card(cx);
-        let offline = self.glass_offline_accounts_card(cx);
         if wide {
             div()
                 .flex()
-                .flex_col()
-                .gap(px(16.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(8.))
-                        .child(left.flex_1().min_w(px(280.)).p(px(20.)))
-                        .child(right.flex_none().w(px(360.))),
-                )
-                .child(offline.w_full())
+                .flex_row()
+                .gap(px(8.))
+                .child(left.flex_1().min_w(px(280.)).p(px(20.)))
+                .child(right.flex_none().w(px(360.)))
         } else {
             div()
                 .flex()
@@ -44,7 +31,6 @@ impl Launcher {
                 .gap(px(16.))
                 .child(left.w_full().min_w_0().p(px(20.)))
                 .child(right.w_full())
-                .child(offline.w_full())
         }
     }
 
@@ -215,197 +201,5 @@ impl Launcher {
                         )),
                 )
             })
-    }
-    /// Offline (cracked) accounts card: list, select, remove, and add one by name.
-    fn glass_offline_accounts_card(&mut self, cx: &mut Context<Self>) -> Div {
-        use crate::glass_ui::{self as ui, white};
-        use horizon_theme::glass::{ink, radius};
-        let t = self.theme;
-        let oa = horizon_launcher::offline_accounts::OfflineAccounts::load();
-        let has = !oa.accounts.is_empty();
-        let rows: Vec<AnyElement> = oa
-            .accounts
-            .iter()
-            .map(|a| {
-                let selected = oa.selected.as_ref() == Some(&a.name);
-                let name = a.name.clone();
-                let remove_name = a.name.clone();
-                let select_name = a.name.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(40.))
-                    .px(px(16.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(if selected {
-                                        ui::color(horizon_theme::glass::ACCENT)
-                                    } else {
-                                        white(0.2)
-                                    }),
-                            )
-                            .child(
-                                ui::text(14., FontWeight::NORMAL, if selected { ink::FULL } else { ink::BODY })
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                ui::text(12., FontWeight::NORMAL, ink::QUIET).child(format!("({})", a.model)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(
-                                ui::quiet("offline-select", if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        let _ = o.select(&select_name);
-                                        let _ = o.save();
-                                        cx.notify();
-                                        let _ = this;
-                                    })),
-                            )
-                            .child(
-                                ui::quiet("offline-remove", tr("Remove"), 28., &t).on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        let _ = o.remove(&remove_name);
-                                        let _ = o.save();
-                                        cx.notify();
-                                        let _ = this;
-                                    },
-                                )),
-                            ),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        let rows_el = if has {
-            div().flex().flex_col().children(rows).into_any_element()
-        } else {
-            div()
-                .child(ui::text(13., FontWeight::NORMAL, ink::QUIET).child(tr("No offline account yet.")))
-                .into_any_element()
-        };
-
-        // Add form
-        let add_name = self.offline_account_input.text().to_string();
-        let _ = add_name;
-        let focused = self.offline_account_input_focused;
-        let input_el = div()
-            .id("offline-account-input")
-            .track_focus(&self.offline_account_input_focus)
-            .child(crate::pad_nav::field(&self.offline_account_input_focus))
-            .h(px(36.))
-            .px(px(10.))
-            .rounded(px(radius::ROW))
-            .bg(white(if focused { 0.11 } else { 0.06 }))
-            .border_1()
-            .border_color(if focused {
-                ui::color(horizon_theme::glass::ACCENT).opacity(0.7)
-            } else {
-                white(ui::edge::REST)
-            })
-            .flex()
-            .items_center()
-            .cursor_text()
-            .child(line_edit::content(
-                &self.offline_account_input,
-                &t,
-                focused,
-                false,
-                false,
-                tr("Player name"),
-            ))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                window.focus(&this.offline_account_input_focus, cx);
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                match line_edit::handle(&mut this.offline_account_input, ev, cx) {
-                    line_edit::Key::Pass => return,
-                    line_edit::Key::Escape => {
-                        if this.offline_account_input.text().is_empty() {
-                            window.blur(cx);
-                        } else {
-                            this.offline_account_input.set(String::new());
-                        }
-                    }
-                    line_edit::Key::Enter => {
-                        let name = this.offline_account_input.text().to_string();
-                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                        if o.add(name.clone(), "classic".into()).is_ok() {
-                            let _ = o.save();
-                            this.offline_account_input.set(String::new());
-                        }
-                        cx.notify();
-                    }
-                    _ => {}
-                }
-                cx.stop_propagation();
-                cx.notify();
-            }));
-        let input_el = line_edit::mouse(input_el, cx, |this| &mut this.offline_account_input);
-
-        let add_btn = ui::button(
-            "offline-add".into(),
-            tr("Add").into(),
-            Kind::Secondary,
-            &t,
-        )
-        .h(px(36.))
-        .px(px(16.))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            let name = this.offline_account_input.text().to_string();
-            if name.is_empty() {
-                return;
-            }
-            let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-            if o.add(name, "classic".into()).is_ok() {
-                let _ = o.save();
-                this.offline_account_input.set(String::new());
-            }
-            cx.notify();
-        }));
-
-        div()
-            .flex()
-            .flex_col()
-            .rounded(px(16.))
-            .bg(white(0.045))
-            .border_1()
-            .border_color(white(ui::edge::REST))
-            .p(px(24.))
-            .child(
-                div()
-                    .font_family(horizon_theme::glass::DISPLAY_FONT)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(18.))
-                    .text_color(white(ink::FULL))
-                    .child(tr("Offline (cracked) accounts")),
-            )
-            .child(
-                ui::text(13., FontWeight::NORMAL, ink::QUIET)
-                    .mt(px(4.))
-                    .child(tr("Play without a Microsoft account. Name must follow Minecraft's rules.")),
-            )
-            .child(div().mt(px(12.)).child(rows_el))
-            .child(
-                div()
-                    .mt(px(12.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(input_el.flex_1())
-                    .child(add_btn),
-            )
     }
 }

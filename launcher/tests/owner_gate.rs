@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const REFUSED: &str = "Sign in with a Microsoft account that owns Minecraft: Java Edition to play.";
-const NOT_PREPARED: &str = "is not prepared yet";
 
 /// Fresh homes with one installed (not prepared) version and an offline name from an older
 /// launcher, as a player who played offline before the gate has.
@@ -50,7 +49,8 @@ fn the_cli_refuses_to_play_without_an_owner() {
     let out = launcher(&root, &["play"]).output().unwrap();
     let said = text(&out);
     assert!(!out.status.success(), "{said}");
-    assert!(said.contains(NOT_PREPARED), "{said}");
+    assert!(said.contains(REFUSED), "{said}");
+    assert!(said.contains("horizon-launcher account sign-in"), "{said}");
     // Nothing of the game ran, and a refusal doesn't rewrite the accounts.
     assert!(!root.join("game/sessions").exists());
     let accounts = std::fs::read_to_string(root.join("launcher/accounts.json")).unwrap();
@@ -81,7 +81,7 @@ fn prepare_download_explains_the_sign_in_requirement() {
     assert!(out.stdout.is_empty(), "{}", text(&out));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr).trim(),
-        "error: Sign in with a Microsoft account that owns Minecraft: Java Edition to download 26.3 from Mojang."
+        "error: Sign in with a Microsoft account that owns Minecraft: Java Edition to download 26.4 from Mojang."
     );
     assert!(!root.join("launcher/minecraft").exists());
     let _ = std::fs::remove_dir_all(&root);
@@ -113,6 +113,6 @@ fn the_mcp_server_refuses_to_play_without_an_owner() {
         .expect("a reply to play");
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     let said = reply["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(said.contains(NOT_PREPARED) || said.contains(REFUSED), "{said}");
+    assert!(said.contains(REFUSED), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
