@@ -2,7 +2,7 @@
 
 Languages: [English](README.md) · [Português](README.pt.md)
 
-**Minecraft 26.3, rewritten from scratch in Rust.**
+**Minecraft 26.4, rewritten from scratch in Rust.**
 Play on existing worlds and servers — online or offline.
 
 [Repository](https://github.com/JADRT22/horizon-offline) · [Releases](https://github.com/JADRT22/horizon-offline/releases)
@@ -25,7 +25,7 @@ The original Horizon launcher requires a Microsoft account that owns Minecraft: 
 
 ### Why this fork?
 
-This fork exists for one reason: **play Minecraft offline without owning the game**.
+This fork exists for one reason: **play Minecraft offline without owning the game (with game files already prepared)**.
 
 Compared to other offline launchers:
 - **Simpler**: no custom skin support, no manual .jar selection — just classic or slim models.
