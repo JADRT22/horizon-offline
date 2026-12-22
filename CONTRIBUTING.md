@@ -13,8 +13,7 @@ This repository is a **personal fork** of [Horizon](https://github.com/horizon-r
 ## Where to contribute
 
 - **Contribute to the original project**, not here. Bug fixes, features, parity work, docs and improvements belong in [horizon-rust/horizon](https://github.com/horizon-rust/horizon).
-- **Feature requests and pull requests to expand cracked/offline functionality will be closed.** Bug reports about the existing offline bypass (e.g., login flow, account input) are welcome.
-- **Reports about the bypass itself** (for example, the offline account input or the offline launch flow) are welcome in this repository.
+- **Feature requests and pull requests to expand cracked/offline functionality will be closed.** Bug reports about the existing offline bypass (e.g., login flow, account input) are welcome in this repository.
 
 ## Why
 
