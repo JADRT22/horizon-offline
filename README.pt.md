@@ -25,6 +25,17 @@ O launcher original do Horizon exige uma conta Microsoft que possua o Minecraft:
 - **Comandos de CLI**: suporte completo via linha de comando para gerenciar contas offline (`offline-account add/list/remove/select`).
 - **Modo offline do desenvolvedor**: o caminho de jogo do desenvolvedor também funciona com contas offline.
 
+### Por que este fork?
+
+Este fork existe por um motivo: **jogar Minecraft offline sem possuir o jogo**.
+
+Comparado a outros launchers offline:
+- **Mais simples**: sem suporte a skins customizadas, sem seleção manual de .jar — apenas modelos classic ou slim.
+- **Focado**: apenas o bypass de jogo offline é adicionado. O jogo, o servidor e o comportamento vanilla não são alterados.
+- **Documentado**: comandos CLI claros, card na UI e este README em inglês e português.
+
+Se você precisar de skins customizadas ou seleção manual de .jar, considere outros forks (ex: gerdaroot/Horizon-Offline-Launcher).
+
 ### Como funciona
 
 1. Adicione uma conta offline via CLI ou pela página de Configurações:
@@ -42,6 +53,15 @@ O launcher original do Horizon exige uma conta Microsoft que possua o Minecraft:
 3. Clique em **Jogar** no launcher — o jogo inicia offline como "Steve" sem exigir conta Microsoft.
 
 A conta offline tem prioridade sobre contas Microsoft e o modo offline do desenvolvedor quando selecionada.
+
+### Aviso de segurança
+
+Este repositório é mantido por uma única pessoa. Os binários pré-compilados nas Releases são compilados pelo mantenedor e **não foram auditados independentemente**.
+
+Para máxima segurança:
+- **Compile a partir do código-fonte** em vez de baixar binários: `cd launcher && cargo build --release`.
+- Revise as mudanças deste fork em relação ao upstream: [horizon-rust/horizon](https://github.com/horizon-rust/horizon).
+- O bypass toca apenas na autenticação de contas — não modifica lógica do jogo, rede ou renderização.
 
 ### Limitações
 
