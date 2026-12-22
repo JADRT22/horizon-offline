@@ -1,5 +1,7 @@
 # Horizon (Fork Offline)
 
+Idiomas: [English](README.md) · Português (este arquivo)
+
 **Minecraft 26.3, reescrito do zero em Rust.**
 Jogue em mundos e servidores existentes — online ou offline.
 
