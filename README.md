@@ -54,10 +54,10 @@ The offline account takes priority over Microsoft accounts and developer-offline
 
 ### Security notice
 
-This repository is maintained by a single person. The pre-built binaries in Releases are compiled by the maintainer and **have not been independently audited**.
+This repository is maintained by a single person. The pre-built binaries in Releases are built by the CI workflow (GitHub Actions) and **have not been independently audited**.
 
 For maximum safety:
-- **Build from source** instead of downloading binaries: `cd launcher && cargo build --release`.
+- **Build from source** instead of downloading binaries: `cd launcher && cargo build --release`. (Windows and macOS builds are still manual; only Linux x86_64 is built by CI.)
 - Review the changes in this fork against the upstream: [horizon-rust/horizon](https://github.com/horizon-rust/horizon).
 - The bypass only touches account authentication — it does not modify game logic, networking, or rendering.
 

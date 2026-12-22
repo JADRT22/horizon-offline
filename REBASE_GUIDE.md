@@ -28,6 +28,7 @@ The bypass touches these files (all under `launcher/src/`):
 ## Steps to port
 
 1. Download the new Horizon version into a separate worktree (do not touch the main one).
+   - If using `upstream/main` in later steps, first add the upstream remote: `git remote add upstream https://github.com/horizon-rust/horizon.git && git fetch upstream`.
 2. Apply the bypass. Two options:
    - **Versioned patch**: use the patch file in `patches/` (if present) or generate one with `git diff upstream/main...HEAD > patches/bypass.patch`.
    - **Manual copy**: copy the changed files listed above from a previous ported version.

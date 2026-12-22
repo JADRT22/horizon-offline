@@ -6,14 +6,14 @@ This repository is a **personal fork** of [Horizon](https://github.com/horizon-r
 
 ## What this fork does
 
-- It adds an **offline (cracked) play bypass**. You can play without owning Minecraft: Java Edition.
+- It adds an **offline (cracked) play bypass**. You can play without owning Minecraft: Java Edition (with game files already prepared).
 - It does not change the game, the server, or the vanilla behaviour.
 - It does not add new features to Horizon itself.
 
 ## Where to contribute
 
 - **Contribute to the original project**, not here. Bug fixes, features, parity work, docs and improvements belong in [horizon-rust/horizon](https://github.com/horizon-rust/horizon).
-- **Issues and pull requests opened here that support or improve the cracked/offline play path will be closed.**
+- **Feature requests and pull requests to expand cracked/offline functionality will be closed.** Bug reports about the existing offline bypass (e.g., login flow, account input) are welcome.
 - **Reports about the bypass itself** (for example, the offline account input or the offline launch flow) are welcome in this repository.
 
 ## Why
