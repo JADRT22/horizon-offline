@@ -54,9 +54,15 @@ horizon-launcher offline-account remove <name>     # Remove an account
 horizon-launcher offline-account select <name>     # Select an account for play
 ```
 
-### Screenshot
+### Screenshots
 
-![Horizon Launcher](docs/media/readme/launcher-main.png)
+Offline accounts card in Settings:
+
+![Offline accounts card](docs/media/readme/offline-accounts-card.png)
+
+Playing offline banner shown when no Microsoft account that owns Minecraft is available:
+
+![Playing offline banner](docs/media/readme/offline-play-banner.png)
 
 ---
 
