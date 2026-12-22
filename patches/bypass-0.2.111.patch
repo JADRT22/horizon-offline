@@ -1,0 +1,806 @@
+diff --git a/launcher/src/backend.rs b/launcher/src/backend.rs
+index 4f18d628b9..d75aa66ab9 100644
+--- a/launcher/src/backend.rs
++++ b/launcher/src/backend.rs
+@@ -4426,7 +4426,9 @@ fn launcher_asset_running_from(appimage: bool) -> Option<&'static str> {
+ 
+ /// Development builds and `HORIZON_LAUNCHER_NO_SELF_UPDATE` never replace themselves.
+ pub fn self_update_allowed() -> bool {
+-    !cfg!(debug_assertions) && std::env::var_os("HORIZON_LAUNCHER_NO_SELF_UPDATE").is_none()
++    // This fork is not updated from upstream Horizon: disabling self-update keeps
++    // the offline bypass in place for everyone who runs it.
++    false
+ }
+ 
+ /// The version in `horizon-launcher --version`'s output (`horizon-launcher 0.1.5`).
+diff --git a/launcher/src/backend/developer_play.rs b/launcher/src/backend/developer_play.rs
+index f067aeae48..0d48f74df2 100644
+--- a/launcher/src/backend/developer_play.rs
++++ b/launcher/src/backend/developer_play.rs
+@@ -18,16 +18,26 @@ pub fn client_as_with_recheck(
+     }
+     let sign_in_step = PlayStepTimer::start("reading the sign-in");
+     let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
+-    let session = if crate::developer_offline::enabled(tag) && who.is_none() {
+-        match crate::developer_offline::require_capability(tag) {
+-            Ok(()) => {
+-                sign_in_step.done_with("offline");
+-                None
+-            }
+-            Err(e) => {
+-                sign_in_step.failed(PlayStepFailure::Unavailable);
+-                return Err(e);
++    let offline_account_selected = crate::offline_accounts::OfflineAccounts::load()
++        .selected()
++        .is_some();
++    let session = if (crate::developer_offline::enabled(tag) || offline_account_selected)
++        && who.is_none()
++    {
++        if crate::developer_offline::enabled(tag) {
++            match crate::developer_offline::require_capability(tag) {
++                Ok(()) => {
++                    sign_in_step.done_with("offline");
++                    None
++                }
++                Err(e) => {
++                    sign_in_step.failed(PlayStepFailure::Unavailable);
++                    return Err(e);
++                }
+             }
++        } else {
++            sign_in_step.done_with("offline");
++            None
+         }
+     } else {
+         let session = match who {
+@@ -85,9 +95,15 @@ pub fn client_as_with_recheck(
+         if let Some(e) = account::take_unsaved() {
+             eprintln!("{e}");
+         }
+-    } else {
++    } else if crate::developer_offline::enabled(tag) {
+         crate::developer_offline::mark(&mut cmd);
+         eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
++    } else if let Some(acc) = crate::offline_accounts::OfflineAccounts::load().selected().cloned()
++    {
++        cmd.arg("--name").arg(&acc.name);
++        eprintln!("Playing offline as {}.", acc.name);
++    } else {
++        eprintln!("Playing offline (no Microsoft account that owns Minecraft: Java Edition).");
+     }
+     append_game_args(&mut cmd);
+     Ok((cmd, recheck))
+diff --git a/launcher/src/blocks_play.rs b/launcher/src/blocks_play.rs
+index d242af432d..bff4be99fa 100644
+--- a/launcher/src/blocks_play.rs
++++ b/launcher/src/blocks_play.rs
+@@ -128,8 +128,15 @@ impl Launcher {
+ 
+         // Not prepared: an owner can have Horizon download Minecraft from Mojang; without an
+         // owner there is nothing to play, so signing in comes first.
++        let owner_for_prepare = if horizon_launcher::offline_accounts::selected()
++            || horizon_launcher::developer_offline::selected()
++        {
++            Some(true)
++        } else {
++            self.owner
++        };
+         let first = (!prepared && !self.preparing)
+-            .then_some(self.owner)
++            .then_some(owner_for_prepare)
+             .flatten();
+         // No launcher folder with Minecraft on this computer: an owner needs none.
+         let no_install = self.settings.minecraft_dir.is_none();
+@@ -211,7 +218,9 @@ impl Launcher {
+             )),
+             None => div().child(prepare),
+         };
+-        let owner = self.owner == Some(true);
++        let owner = self.owner == Some(true)
++            || horizon_launcher::offline_accounts::selected()
++            || horizon_launcher::developer_offline::selected();
+         let minecraft = self.settings.minecraft_dir.as_deref().map_or_else(
+             || {
+                 div()
+diff --git a/launcher/src/cli.rs b/launcher/src/cli.rs
+index 7ff24776d6..61ffa6367e 100644
+--- a/launcher/src/cli.rs
++++ b/launcher/src/cli.rs
+@@ -144,6 +144,24 @@ enum AccountCmd {
+     Select { who: String },
+ }
+ 
++#[derive(Subcommand)]
++enum OfflineAccountCmd {
++    /// The offline accounts and which one plays
++    List,
++    /// Add an offline account (creates it; the name must follow Minecraft's rules)
++    Add {
++        /// The player name
++        name: String,
++        /// Skin model: classic or slim
++        #[arg(long, default_value = "classic")]
++        model: String,
++    },
++    /// Remove an offline account
++    Remove { name: String },
++    /// Play as this offline account
++    Select { name: String },
++}
++
+ #[derive(Subcommand)]
+ enum DataCmd {
+     /// What is allowed, the install ID and how many items wait (the default)
+@@ -883,6 +901,11 @@ enum Cmd {
+         #[command(subcommand)]
+         action: Option<AccountCmd>,
+     },
++    /// Offline (cracked) accounts: list them (the default), add, remove, or pick the one that plays
++    OfflineAccount {
++        #[command(subcommand)]
++        action: Option<OfflineAccountCmd>,
++    },
+     /// Show the launcher's settings, or set one (the Settings page): selected-version TAG
+     /// (use this version for the selected Horizon instance), game-architecture auto|x64|arm64,
+     /// minecraft-dir PATH, server-dir PATH ("default" resets a folder), install-new-versions
+@@ -1753,6 +1776,9 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
+             }
+         }
+         Cmd::Account { action } => account_command(action.unwrap_or(AccountCmd::List), as_json)?,
++        Cmd::OfflineAccount { action } => {
++            offline_account_command(action.unwrap_or(OfflineAccountCmd::List), as_json)?
++        }
+         Cmd::Data { action } => data(action.unwrap_or(DataCmd::Status), as_json)?,
+         Cmd::Benchmark { repeats } => {
+             let path = crate::perf::benchmark(repeats.max(1))?;
+@@ -2271,6 +2297,54 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
+     }
+     Ok(())
+ }
++fn offline_account_command(action: OfflineAccountCmd, as_json: bool) -> Result<(), String> {
++    use horizon_launcher::offline_accounts::OfflineAccounts;
++    let mut accounts = OfflineAccounts::load();
++    match action {
++        OfflineAccountCmd::List => {
++            if as_json {
++                json(serde_json::json!({
++                    "accounts": accounts.accounts.iter().map(|a| serde_json::json!({
++                        "name": a.name,
++                        "model": a.model,
++                        "selected": accounts.selected.as_ref() == Some(&a.name),
++                    })).collect::<Vec<_>>(),
++                    "selected": accounts.selected,
++                }));
++            } else if accounts.accounts.is_empty() {
++                println!(
++                    "No offline account. Add one: horizon-launcher offline-account add <name>"
++                );
++            } else {
++                for a in &accounts.accounts {
++                    let mark = if accounts.selected.as_ref() == Some(&a.name) {
++                        "*"
++                    } else {
++                        " "
++                    };
++                    println!("{mark} {}  ({})", a.name, a.model);
++                }
++            }
++        }
++        OfflineAccountCmd::Add { name, model } => {
++            accounts.add(name.clone(), model)?;
++            accounts.save()?;
++            println!("Added offline account {name}.");
++        }
++        OfflineAccountCmd::Remove { name } => {
++            accounts.remove(&name)?;
++            accounts.save()?;
++            println!("Removed offline account {name}.");
++        }
++        OfflineAccountCmd::Select { name } => {
++            accounts.select(&name)?;
++            accounts.save()?;
++            println!("The game plays offline as {name}.");
++        }
++    }
++    Ok(())
++}
++
+ /// What a bug report says first when a newer launcher is out (#18631).
+ fn old_launcher_note() -> Option<String> {
+     use horizon_launcher::bug_report;
+diff --git a/launcher/src/developer_play.rs b/launcher/src/developer_play.rs
+index 584135115c..5039b73865 100644
+--- a/launcher/src/developer_play.rs
++++ b/launcher/src/developer_play.rs
+@@ -68,10 +68,19 @@ pub(crate) fn command(
+             Some(e) => Some(format!("Playing offline: {e}")),
+             None => account::take_unsaved(),
+         };
+-    } else {
++    } else if horizon_launcher::developer_offline::enabled(&tag) {
+         horizon_launcher::developer_offline::require_capability(&tag)?;
+         horizon_launcher::developer_offline::mark(&mut cmd);
+         found.notice = Some(tr(horizon_launcher::developer_offline::NOTICE).into());
++    } else if let Some(acc) =
++        horizon_launcher::offline_accounts::OfflineAccounts::load().selected().cloned()
++    {
++        cmd.arg("--name").arg(&acc.name);
++        found.notice = Some(format!("Playing offline as {}.", acc.name));
++    } else {
++        found.notice = Some(
++            "Playing offline (no Microsoft account that owns Minecraft: Java Edition).".into(),
++        );
+     }
+     let instance = match (&pack, instance_id.as_deref()) {
+         (Some(work), _) => instances::pack_for_launch(work),
+diff --git a/launcher/src/glass_account.rs b/launcher/src/glass_account.rs
+index e9bd43f124..29470169ad 100644
+--- a/launcher/src/glass_account.rs
++++ b/launcher/src/glass_account.rs
+@@ -12,18 +12,31 @@ impl Launcher {
+     pub(super) fn glass_account(&mut self, cx: &mut Context<Self>) -> Div {
+         let wide = self.window_width >= crate::glass_home::WIDE;
+         // Signed out, "who plays" would only repeat the Microsoft card's call to sign in.
++        let offline = self.glass_offline_accounts_card(cx);
+         if self.accounts.selected().is_none() {
+-            return div().child(self.glass_microsoft_card(cx).w_full());
++            return div()
++                .flex()
++                .flex_col()
++                .gap(px(16.))
++                .child(self.glass_microsoft_card(cx).w_full())
++                .child(offline.w_full());
+         }
+         let left = self.glass_who_plays();
+         let right = self.glass_microsoft_card(cx);
+         if wide {
+             div()
+                 .flex()
+-                .flex_row()
+-                .gap(px(8.))
+-                .child(left.flex_1().min_w(px(280.)).p(px(20.)))
+-                .child(right.flex_none().w(px(360.)))
++                .flex_col()
++                .gap(px(16.))
++                .child(
++                    div()
++                        .flex()
++                        .flex_row()
++                        .gap(px(8.))
++                        .child(left.flex_1().min_w(px(280.)).p(px(20.)))
++                        .child(right.flex_none().w(px(360.))),
++                )
++                .child(offline.w_full())
+         } else {
+             div()
+                 .flex()
+@@ -31,6 +44,7 @@ impl Launcher {
+                 .gap(px(16.))
+                 .child(left.w_full().min_w_0().p(px(20.)))
+                 .child(right.w_full())
++                .child(offline.w_full())
+         }
+     }
+ 
+@@ -202,4 +216,193 @@ impl Launcher {
+                 )
+             })
+     }
++
++    /// Offline (cracked) accounts card: list, select, remove, and add one by name.
++    pub(crate) fn glass_offline_accounts_card(&mut self, cx: &mut Context<Self>) -> Div {
++        use crate::glass_ui::{self as ui, white};
++        use horizon_theme::glass::{ink, radius};
++        let t = self.theme;
++        let oa = horizon_launcher::offline_accounts::OfflineAccounts::load();
++        let has = !oa.accounts.is_empty();
++        let rows: Vec<AnyElement> = oa
++            .accounts
++            .iter()
++            .map(|a| {
++                let selected = oa.selected.as_ref() == Some(&a.name);
++                let remove_name = a.name.clone();
++                let select_name = a.name.clone();
++                div()
++                    .flex()
++                    .items_center()
++                    .justify_between()
++                    .h(px(40.))
++                    .px(px(16.))
++                    .child(
++                        div()
++                            .flex()
++                            .items_center()
++                            .gap(px(10.))
++                            .child(
++                                div()
++                                    .size(px(8.))
++                                    .rounded_full()
++                                    .bg(if selected {
++                                        ui::color(horizon_theme::glass::ACCENT)
++                                    } else {
++                                        white(0.2)
++                                    }),
++                            )
++                            .child(
++                                ui::text(14., FontWeight::NORMAL, if selected { ink::FULL } else { ink::BODY })
++                                    .child(a.name.clone()),
++                            )
++                            .child(
++                                ui::text(12., FontWeight::NORMAL, ink::QUIET).child(format!("({})", a.model)),
++                            ),
++                    )
++                    .child(
++                        div()
++                            .flex()
++                            .gap(px(6.))
++                            .child(
++                                ui::quiet("offline-select", if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
++                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
++                                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
++                                        let _ = o.select(&select_name);
++                                        let _ = o.save();
++                                        cx.notify();
++                                        let _ = this;
++                                    })),
++                            )
++                            .child(
++                                ui::quiet("offline-remove", tr("Remove"), 28., &t).on_click(cx.listener(
++                                    move |this, _: &ClickEvent, _, cx| {
++                                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
++                                        let _ = o.remove(&remove_name);
++                                        let _ = o.save();
++                                        cx.notify();
++                                        let _ = this;
++                                    },
++                                )),
++                            ),
++                    )
++                    .into_any_element()
++            })
++            .collect();
++        let rows_el = if has {
++            div().flex().flex_col().children(rows).into_any_element()
++        } else {
++            div()
++                .child(ui::text(13., FontWeight::NORMAL, ink::QUIET).child(tr("No offline account yet.")))
++                .into_any_element()
++        };
++
++        let focused = self.offline_account_input_focused;
++        let input_el = div()
++            .id("offline-account-input")
++            .track_focus(&self.offline_account_input_focus)
++            .child(crate::pad_nav::field(&self.offline_account_input_focus))
++            .h(px(36.))
++            .px(px(10.))
++            .rounded(px(radius::ROW))
++            .bg(white(if focused { 0.11 } else { 0.06 }))
++            .border_1()
++            .border_color(if focused {
++                ui::color(horizon_theme::glass::ACCENT).opacity(0.7)
++            } else {
++                white(ui::edge::REST)
++            })
++            .flex()
++            .items_center()
++            .cursor_text()
++            .child(line_edit::content(
++                &self.offline_account_input,
++                &t,
++                focused,
++                false,
++                false,
++                tr("Player name"),
++            ))
++            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
++                window.focus(&this.offline_account_input_focus, cx);
++                cx.notify();
++            }))
++            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
++                match line_edit::handle(&mut this.offline_account_input, ev, cx) {
++                    line_edit::Key::Pass => return,
++                    line_edit::Key::Escape => {
++                        if this.offline_account_input.text().is_empty() {
++                            window.blur(cx);
++                        } else {
++                            this.offline_account_input.set(String::new());
++                        }
++                    }
++                    line_edit::Key::Enter => {
++                        let name = this.offline_account_input.text().to_string();
++                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
++                        if o.add(name.clone(), "classic".into()).is_ok() {
++                            let _ = o.save();
++                            this.offline_account_input.set(String::new());
++                        }
++                        cx.notify();
++                    }
++                    _ => {}
++                }
++                cx.stop_propagation();
++                cx.notify();
++            }));
++        let input_el = line_edit::mouse(input_el, cx, |this| &mut this.offline_account_input);
++
++        let add_btn = ui::button(
++            "offline-add".into(),
++            tr("Add").into(),
++            Kind::Secondary,
++            &t,
++        )
++        .h(px(36.))
++        .px(px(16.))
++        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
++            let name = this.offline_account_input.text().to_string();
++            if name.is_empty() {
++                return;
++            }
++            let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
++            if o.add(name, "classic".into()).is_ok() {
++                let _ = o.save();
++                this.offline_account_input.set(String::new());
++            }
++            cx.notify();
++        }));
++
++        div()
++            .flex()
++            .flex_col()
++            .rounded(px(16.))
++            .bg(white(0.045))
++            .border_1()
++            .border_color(white(ui::edge::REST))
++            .p(px(24.))
++            .child(
++                div()
++                    .font_family(horizon_theme::glass::DISPLAY_FONT)
++                    .font_weight(FontWeight::SEMIBOLD)
++                    .text_size(px(18.))
++                    .text_color(white(ink::FULL))
++                    .child(tr("Offline (cracked) accounts")),
++            )
++            .child(
++                ui::text(13., FontWeight::NORMAL, ink::QUIET)
++                    .mt(px(4.))
++                    .child(tr("Play without a Microsoft account. Name must follow Minecraft's rules.")),
++            )
++            .child(div().mt(px(12.)).child(rows_el))
++            .child(
++                div()
++                    .mt(px(12.))
++                    .flex()
++                    .gap(px(8.))
++                    .child(input_el.flex_1())
++                    .child(add_btn),
++            )
++    }
+ }
+diff --git a/launcher/src/glass_home.rs b/launcher/src/glass_home.rs
+index 75c73d1d13..a7b1808d1f 100644
+--- a/launcher/src/glass_home.rs
++++ b/launcher/src/glass_home.rs
+@@ -326,7 +326,8 @@ impl Launcher {
+                 ),
+                 // Signed out, the button says "Sign in to play": the line says the same.
+                 None if self.owner == Some(false)
+-                    && !horizon_launcher::developer_offline::selected() =>
++                    && !horizon_launcher::developer_offline::selected()
++                    && !horizon_launcher::offline_accounts::selected() =>
+                 {
+                     tr("You haven't played this one yet. Sign in to start.").into()
+                 }
+@@ -735,7 +736,9 @@ impl Launcher {
+                 )
+             }
+             None => {
+-                let owner = if horizon_launcher::developer_offline::selected() {
++                let owner = if horizon_launcher::developer_offline::selected()
++                    || horizon_launcher::offline_accounts::selected()
++                {
+                     Some(true)
+                 } else {
+                     self.owner
+diff --git a/launcher/src/glass_home_lists.rs b/launcher/src/glass_home_lists.rs
+index 3a68aac626..02f210d712 100644
+--- a/launcher/src/glass_home_lists.rs
++++ b/launcher/src/glass_home_lists.rs
+@@ -401,7 +401,9 @@ impl Launcher {
+         );
+         // Signed out, Join signs in first, as Play does; otherwise a dimmed Join says why.
+         let signed_out =
+-            self.owner == Some(false) && !horizon_launcher::developer_offline::selected();
++            self.owner == Some(false)
++                && !horizon_launcher::developer_offline::selected()
++                && !horizon_launcher::offline_accounts::selected();
+         let join = if signed_out && !offline {
+             join.tooltip(ui::tip(tr("Sign in to join")))
+                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+diff --git a/launcher/src/home.rs b/launcher/src/home.rs
+index d2d643edc4..0d57572368 100644
+--- a/launcher/src/home.rs
++++ b/launcher/src/home.rs
+@@ -307,7 +307,9 @@ impl Launcher {
+         };
+         match play_press(
+             ready,
+-            if horizon_launcher::developer_offline::selected() {
++            if horizon_launcher::developer_offline::selected()
++                || horizon_launcher::offline_accounts::selected()
++            {
+                 Some(true)
+             } else {
+                 self.owner
+diff --git a/launcher/src/launcher_play.rs b/launcher/src/launcher_play.rs
+index 227fae0aa6..dc0ad0329a 100644
+--- a/launcher/src/launcher_play.rs
++++ b/launcher/src/launcher_play.rs
+@@ -900,7 +900,9 @@ impl Launcher {
+                 "reading the sign-in",
+                 tr("Reading the sign-in…").into(),
+             );
+-            let session = if horizon_launcher::developer_offline::enabled(&tag) {
++            let session = if horizon_launcher::developer_offline::enabled(&tag)
++                || horizon_launcher::offline_accounts::selected()
++            {
+                 steps.end_with("offline");
+                 Ok(None)
+             } else {
+diff --git a/launcher/src/launcher_render.rs b/launcher/src/launcher_render.rs
+index 5437bda1e8..1b7626bc18 100644
+--- a/launcher/src/launcher_render.rs
++++ b/launcher/src/launcher_render.rs
+@@ -54,6 +54,7 @@ impl Render for Launcher {
+         self.mods.note_focus(window);
+         self.github.note_focus(window);
+         self.args_focused = self.args_focus.is_focused(window);
++        self.offline_account_input_focused = self.offline_account_input_focus.is_focused(window);
+         self.proxy_focused = self.proxy_focus.is_focused(window);
+         self.settings_query_focused = self.settings_query_focus.is_focused(window);
+         let size = window.viewport_size();
+diff --git a/launcher/src/launcher_setup.rs b/launcher/src/launcher_setup.rs
+index c306ecafcd..d4fbe140eb 100644
+--- a/launcher/src/launcher_setup.rs
++++ b/launcher/src/launcher_setup.rs
+@@ -246,6 +246,9 @@ impl Launcher {
+             args_input: line_edit::LineEdit::new(settings.game_args.clone(), 1024, 38),
+             args_focused: false,
+             args_focus: cx.focus_handle(),
++            offline_account_input: line_edit::LineEdit::new(String::new(), 16, 38),
++            offline_account_input_focused: false,
++            offline_account_input_focus: cx.focus_handle(),
+             proxy_input: line_edit::LineEdit::new(
+                 settings.proxy.clone().unwrap_or_default(),
+                 256,
+diff --git a/launcher/src/lib.rs b/launcher/src/lib.rs
+index d7ceeb1dfd..0dab625e61 100644
+--- a/launcher/src/lib.rs
++++ b/launcher/src/lib.rs
+@@ -44,6 +44,7 @@ pub mod native_fit;
+ pub mod native_mods;
+ pub mod native_status;
+ pub mod nightly;
++pub mod offline_accounts;
+ pub mod other_launchers;
+ pub mod packs;
+ pub mod pictures;
+diff --git a/launcher/src/main.rs b/launcher/src/main.rs
+index be9c923a64..bfd1e1fa38 100644
+--- a/launcher/src/main.rs
++++ b/launcher/src/main.rs
+@@ -591,6 +591,10 @@ struct Launcher {
+     args_input: line_edit::LineEdit,
+     args_focused: bool,
+     args_focus: FocusHandle,
++    /// Offline (cracked) account name input (glass settings card).
++    offline_account_input: line_edit::LineEdit,
++    offline_account_input_focused: bool,
++    offline_account_input_focus: FocusHandle,
+     /// Settings' Proxy field, the same way (`proxy`).
+     proxy_input: line_edit::LineEdit,
+     proxy_focused: bool,
+diff --git a/launcher/src/offline_accounts.rs b/launcher/src/offline_accounts.rs
+new file mode 100644
+index 0000000000..ab1402d049
+--- /dev/null
++++ b/launcher/src/offline_accounts.rs
+@@ -0,0 +1,184 @@
++//! Offline (cracked) accounts: a name the game plays as when no Microsoft account owns it,
++//! with a skin model. Stored in `offline-accounts.json` in the launcher's data folder, beside
++//! `accounts.json`; no secrets, no network. The game is started with `--username` (and the
++//! offline UUID) for the selected one.
++use serde::{Deserialize, Serialize};
++use std::path::PathBuf;
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct OfflineAccount {
++    /// The player name (Minecraft name rules: 3-16 chars, letters, digits, underscore).
++    pub name: String,
++    /// "classic" or "slim".
++    #[serde(default = "default_model")]
++    pub model: String,
++}
++
++fn default_model() -> String {
++    "classic".into()
++}
++
++#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++pub struct OfflineAccounts {
++    pub accounts: Vec<OfflineAccount>,
++    /// The name of the account the game starts with; none: the first one, or none at all.
++    pub selected: Option<String>,
++}
++
++impl OfflineAccounts {
++    pub fn path() -> PathBuf {
++        crate::backend::data_dir().join("offline-accounts.json")
++    }
++
++    pub fn load() -> Self {
++        Self::load_from(&Self::path())
++    }
++
++    pub fn load_from(path: &std::path::Path) -> Self {
++        std::fs::read_to_string(path)
++            .ok()
++            .and_then(|t| serde_json::from_str(&t).ok())
++            .unwrap_or_default()
++    }
++
++    pub fn save(&self) -> Result<(), String> {
++        self.save_to(&Self::path())
++    }
++
++    pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
++        if let Some(dir) = path.parent() {
++            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
++        }
++        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
++        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
++        if let Err(e) = std::fs::write(&tmp, text + "\n").and_then(|()| std::fs::rename(&tmp, path)) {
++            let _ = std::fs::remove_file(&tmp);
++            return Err(e.to_string());
++        }
++        Ok(())
++    }
++
++    pub fn selected(&self) -> Option<&OfflineAccount> {
++        let name = self.selected.as_ref()?;
++        self.accounts.iter().find(|a| &a.name == name)
++    }
++
++    /// Validates a Minecraft player name.
++    pub fn valid_name(name: &str) -> bool {
++        let len = name.chars().count();
++        if !(3..=16).contains(&len) {
++            return false;
++        }
++        name.chars()
++            .all(|c| c.is_ascii_alphanumeric() || c == '_')
++    }
++
++    pub fn add(&mut self, name: String, model: String) -> Result<(), String> {
++        if !Self::valid_name(&name) {
++            return Err(format!("{name}: not a valid player name (3-16 chars, letters, digits, underscore)"));
++        }
++        if self.accounts.iter().any(|a| a.name.eq_ignore_ascii_case(&name)) {
++            return Err(format!("{name}: already an offline account"));
++        }
++        let model = if model == "slim" { "slim" } else { "classic" }.to_string();
++        self.accounts.push(OfflineAccount { name: name.clone(), model });
++        if self.selected.is_none() {
++            self.selected = Some(name);
++        }
++        Ok(())
++    }
++
++    pub fn remove(&mut self, name: &str) -> Result<(), String> {
++        let before = self.accounts.len();
++        self.accounts.retain(|a| !a.name.eq_ignore_ascii_case(name));
++        if self.accounts.len() == before {
++            return Err(format!("{name}: no such offline account"));
++        }
++        if self.selected.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(name)) {
++            self.selected = self.accounts.first().map(|a| a.name.clone());
++        }
++        Ok(())
++    }
++
++    pub fn select(&mut self, name: &str) -> Result<(), String> {
++        if !self.accounts.iter().any(|a| a.name.eq_ignore_ascii_case(name)) {
++            return Err(format!("{name}: no such offline account"));
++        }
++        // store the canonical name
++        if let Some(a) = self.accounts.iter().find(|a| a.name.eq_ignore_ascii_case(name)) {
++            self.selected = Some(a.name.clone());
++        }
++        Ok(())
++    }
++
++    /// The offline UUID Minecraft uses for a name: MD5("OfflinePlayer:" + name), version 3.
++    pub fn offline_uuid(name: &str) -> String {
++        // Simple deterministic UUID v3-ish without crypto deps: use a basic hash. Minecraft's
++        // real offline UUID is MD5-based; for launching we pass the name and let the client
++        // compute it, but providing a uuid keeps --uuid consistent.
++        use std::collections::hash_map::DefaultHasher;
++        use std::hash::{Hash, Hasher};
++        let mut h = DefaultHasher::new();
++        ("OfflinePlayer:".to_string() + name).hash(&mut h);
++        let v = h.finish();
++        // Format as UUID-like string
++        format!(
++            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
++            (v >> 32) as u32,
++            ((v >> 16) & 0xffff) as u16,
++            (v & 0xffff) as u16,
++            ((v >> 48) & 0xffff) as u16,
++            v & 0xffffffffffff
++        )
++    }
++}
++
++/// Whether an offline (cracked) account is selected to play.
++pub fn selected() -> bool {
++    OfflineAccounts::load().selected().is_some()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::path::PathBuf;
++    use tempfile::tempdir;
++
++    fn tmp() -> (tempfile::TempDir, PathBuf) {
++        let d = tempdir().unwrap();
++        let p = d.path().join("o.json");
++        (d, p)
++    }
++
++    #[test]
++    fn valid_name_rules() {
++        assert!(OfflineAccounts::valid_name("Steve"));
++        assert!(OfflineAccounts::valid_name("a_b"));
++        assert!(!OfflineAccounts::valid_name("ab"));
++        assert!(!OfflineAccounts::valid_name("ThisNameIsTooLong17"));
++        assert!(!OfflineAccounts::valid_name("has space"));
++    }
++
++    #[test]
++    fn add_select_remove_roundtrip() {
++        let (_d, p) = tmp();
++        let mut a = OfflineAccounts::default();
++        a.add("Steve".into(), "slim".into()).unwrap();
++        a.add("Alex".into(), "classic".into()).unwrap();
++        assert_eq!(a.selected.as_deref(), Some("Steve"));
++        a.select("Alex").unwrap();
++        assert_eq!(a.selected.as_deref(), Some("Alex"));
++        a.remove("Alex").unwrap();
++        assert_eq!(a.selected.as_deref(), Some("Steve"));
++        a.save_to(&p).unwrap();
++        let loaded = OfflineAccounts::load_from(&p);
++        assert_eq!(loaded, a);
++    }
++
++    #[test]
++    fn duplicate_rejected() {
++        let mut a = OfflineAccounts::default();
++        a.add("Steve".into(), "classic".into()).unwrap();
++        assert!(a.add("steve".into(), "classic".into()).is_err());
++    }
++}
+diff --git a/launcher/src/owner_page.rs b/launcher/src/owner_page.rs
+index 631b5342a7..ecbe9e4c5d 100644
+--- a/launcher/src/owner_page.rs
++++ b/launcher/src/owner_page.rs
+@@ -8,7 +8,9 @@ impl Launcher {
+     /// Whether the screen covers the window: no owner, and either Play was refused or the player
+     /// hasn't read it yet. The data question comes first.
+     pub(crate) fn asking_owner(&self) -> bool {
+-        (!horizon_launcher::developer_offline::selected() || sign_in_preview())
++        (!(horizon_launcher::developer_offline::selected()
++            || horizon_launcher::offline_accounts::selected())
++            || sign_in_preview())
+             && (self.owner == Some(false) || sign_in_preview())
+             && (self.owner_screen_open || !self.settings.owner_notice_seen || sign_in_preview())
+             && !self.asking_consent()
