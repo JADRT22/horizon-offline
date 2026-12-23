@@ -595,6 +595,7 @@ struct Launcher {
     offline_account_input: line_edit::LineEdit,
     offline_account_input_focused: bool,
     offline_account_input_focus: FocusHandle,
+    offline_account_error: Option<String>,
     /// Settings' Proxy field, the same way (`proxy`).
     proxy_input: line_edit::LineEdit,
     proxy_focused: bool,
