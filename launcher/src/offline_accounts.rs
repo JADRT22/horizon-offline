@@ -1,6 +1,7 @@
 //! Offline (cracked) accounts: a name the game plays as when no Microsoft account owns it,
 //! with a skin model. Stored in `offline-accounts.json` in the launcher's data folder, beside
-//! `accounts.json`; no secrets, no network. The game is started with `--name` for the selected one.
+//! `accounts.json`; no secrets, no network. The game is started with `--username` (and the
+//! offline UUID) for the selected one.
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 

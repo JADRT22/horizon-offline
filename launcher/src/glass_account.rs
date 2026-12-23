@@ -66,11 +66,9 @@ impl Launcher {
         let head = div()
             .flex_none()
             .size(px(56.))
-            .rounded(px(14.))
-            .overflow_hidden()
             .child(
                 self.profile_heads
-                    .draw(uuid.as_deref(), 56., self.scale, &t),
+                    .draw(uuid.as_deref(), 56., 14., self.scale, &t),
             );
         let header = div().flex().items_center().gap(px(16.)).child(head).child(
             div()
@@ -154,8 +152,6 @@ impl Launcher {
                         .mt(px(24.))
                         .rounded(px(radius::ROW))
                         .bg(gpui::white())
-                        // On a light plate, Microsoft's white button keeps an edge.
-                        .when(ui::light(), |d| d.border_1().border_color(ui::white(0.15)))
                         .cursor_pointer()
                         .hover(|s| s.opacity(0.9))
                         .font_family(horizon_theme::glass::FONT)
@@ -180,8 +176,6 @@ impl Launcher {
             .flex_col()
             .rounded(px(16.))
             .bg(white(0.045))
-            .border_1()
-            .border_color(white(ui::edge::REST))
             .p(px(24.))
             .when(has_accounts, |d| {
                 d.child(rows.mx(px(-16.)).mt(px(-16.)).mb(px(16.)))
@@ -231,8 +225,6 @@ impl Launcher {
                 let selected = oa.selected.as_ref() == Some(&a.name);
                 let remove_name = a.name.clone();
                 let select_name = a.name.clone();
-                let select_id = format!("offline-select-{}", a.name);
-                let remove_id = format!("offline-remove-{}", a.name);
                 div()
                     .flex()
                     .items_center()
@@ -267,31 +259,21 @@ impl Launcher {
                             .flex()
                             .gap(px(6.))
                             .child(
-                                ui::quiet(select_id, if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
+                                ui::quiet("offline-select", if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        if let Err(e) = o.select(&select_name) {
-                                            this.offline_account_error = Some(e);
-                                        } else if let Err(e) = o.save() {
-                                            this.offline_account_error = Some(e);
-                                        } else {
-                                            this.offline_account_error = None;
-                                        }
+                                        let _ = o.select(&select_name);
+                                        let _ = o.save();
                                         cx.notify();
                                         let _ = this;
                                     })),
                             )
                             .child(
-                                ui::quiet(remove_id, tr("Remove"), 28., &t).on_click(cx.listener(
+                                ui::quiet("offline-remove", tr("Remove"), 28., &t).on_click(cx.listener(
                                     move |this, _: &ClickEvent, _, cx| {
                                         let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        if let Err(e) = o.remove(&remove_name) {
-                                            this.offline_account_error = Some(e);
-                                        } else if let Err(e) = o.save() {
-                                            this.offline_account_error = Some(e);
-                                        } else {
-                                            this.offline_account_error = None;
-                                        }
+                                        let _ = o.remove(&remove_name);
+                                        let _ = o.save();
                                         cx.notify();
                                         let _ = this;
                                     },
@@ -322,7 +304,7 @@ impl Launcher {
             .border_color(if focused {
                 ui::color(horizon_theme::glass::ACCENT).opacity(0.7)
             } else {
-                white(ui::edge::REST)
+                white(0.10)
             })
             .flex()
             .items_center()
@@ -352,15 +334,9 @@ impl Launcher {
                     line_edit::Key::Enter => {
                         let name = this.offline_account_input.text().to_string();
                         let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                        match o.add(name.clone(), "classic".into()) {
-                            Ok(()) => match o.save() {
-                                Ok(()) => {
-                                    this.offline_account_input.set(String::new());
-                                    this.offline_account_error = None;
-                                }
-                                Err(e) => this.offline_account_error = Some(e),
-                            },
-                            Err(e) => this.offline_account_error = Some(e),
+                        if o.add(name.clone(), "classic".into()).is_ok() {
+                            let _ = o.save();
+                            this.offline_account_input.set(String::new());
                         }
                         cx.notify();
                     }
@@ -385,15 +361,9 @@ impl Launcher {
                 return;
             }
             let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-            match o.add(name, "classic".into()) {
-                Ok(()) => match o.save() {
-                    Ok(()) => {
-                        this.offline_account_input.set(String::new());
-                        this.offline_account_error = None;
-                    }
-                    Err(e) => this.offline_account_error = Some(e),
-                },
-                Err(e) => this.offline_account_error = Some(e),
+            if o.add(name, "classic".into()).is_ok() {
+                let _ = o.save();
+                this.offline_account_input.set(String::new());
             }
             cx.notify();
         }));
@@ -404,7 +374,7 @@ impl Launcher {
             .rounded(px(16.))
             .bg(white(0.045))
             .border_1()
-            .border_color(white(ui::edge::REST))
+            .border_color(white(0.10))
             .p(px(24.))
             .child(
                 div()
@@ -428,13 +398,5 @@ impl Launcher {
                     .child(input_el.flex_1())
                     .child(add_btn),
             )
-            .when(self.offline_account_error.is_some(), |d| {
-                d.child(
-                    ui::text(12., FontWeight::NORMAL, ink::QUIET)
-                        .mt(px(8.))
-                        .text_color(gpui::rgb(0xff6b6b))
-                        .child(self.offline_account_error.clone().unwrap_or_default()),
-                )
-            })
     }
 }

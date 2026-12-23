@@ -18,8 +18,9 @@ pub fn client_as_with_recheck(
     }
     let sign_in_step = PlayStepTimer::start("reading the sign-in");
     let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
-    let offline_accounts = crate::offline_accounts::OfflineAccounts::load();
-    let offline_account_selected = offline_accounts.selected().is_some();
+    let offline_account_selected = crate::offline_accounts::OfflineAccounts::load()
+        .selected()
+        .is_some();
     let session = if (crate::developer_offline::enabled(tag) || offline_account_selected)
         && who.is_none()
     {
@@ -97,7 +98,7 @@ pub fn client_as_with_recheck(
     } else if crate::developer_offline::enabled(tag) {
         crate::developer_offline::mark(&mut cmd);
         eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
-    } else if let Some(acc) = offline_accounts.selected().cloned()
+    } else if let Some(acc) = crate::offline_accounts::OfflineAccounts::load().selected().cloned()
     {
         cmd.arg("--name").arg(&acc.name);
         eprintln!("Playing offline as {}.", acc.name);
