@@ -246,6 +246,9 @@ impl Launcher {
             args_input: line_edit::LineEdit::new(settings.game_args.clone(), 1024, 38),
             args_focused: false,
             args_focus: cx.focus_handle(),
+            offline_account_input: line_edit::LineEdit::new(String::new(), 16, 38),
+            offline_account_input_focused: false,
+            offline_account_input_focus: cx.focus_handle(),
             proxy_input: line_edit::LineEdit::new(
                 settings.proxy.clone().unwrap_or_default(),
                 256,

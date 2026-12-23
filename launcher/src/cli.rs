@@ -145,6 +145,24 @@ enum AccountCmd {
 }
 
 #[derive(Subcommand)]
+enum OfflineAccountCmd {
+    /// The offline accounts and which one plays
+    List,
+    /// Add an offline account (creates it; the name must follow Minecraft's rules)
+    Add {
+        /// The player name
+        name: String,
+        /// Skin model: classic or slim
+        #[arg(long, default_value = "classic")]
+        model: String,
+    },
+    /// Remove an offline account
+    Remove { name: String },
+    /// Play as this offline account
+    Select { name: String },
+}
+
+#[derive(Subcommand)]
 enum DataCmd {
     /// What is allowed, the install ID and how many items wait (the default)
     Status,
@@ -882,6 +900,11 @@ enum Cmd {
     Account {
         #[command(subcommand)]
         action: Option<AccountCmd>,
+    },
+    /// Offline (cracked) accounts: list them (the default), add, remove, or pick the one that plays
+    OfflineAccount {
+        #[command(subcommand)]
+        action: Option<OfflineAccountCmd>,
     },
     /// Show the launcher's settings, or set one (the Settings page): selected-version TAG
     /// (use this version for the selected Horizon instance), game-architecture auto|x64|arm64,
@@ -1753,6 +1776,9 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             }
         }
         Cmd::Account { action } => account_command(action.unwrap_or(AccountCmd::List), as_json)?,
+        Cmd::OfflineAccount { action } => {
+            offline_account_command(action.unwrap_or(OfflineAccountCmd::List), as_json)?
+        }
         Cmd::Data { action } => data(action.unwrap_or(DataCmd::Status), as_json)?,
         Cmd::Benchmark { repeats } => {
             let path = crate::perf::benchmark(repeats.max(1))?;
@@ -2271,6 +2297,54 @@ fn account_command(action: AccountCmd, as_json: bool) -> Result<(), String> {
     }
     Ok(())
 }
+fn offline_account_command(action: OfflineAccountCmd, as_json: bool) -> Result<(), String> {
+    use horizon_launcher::offline_accounts::OfflineAccounts;
+    let mut accounts = OfflineAccounts::load();
+    match action {
+        OfflineAccountCmd::List => {
+            if as_json {
+                json(serde_json::json!({
+                    "accounts": accounts.accounts.iter().map(|a| serde_json::json!({
+                        "name": a.name,
+                        "model": a.model,
+                        "selected": accounts.selected.as_ref() == Some(&a.name),
+                    })).collect::<Vec<_>>(),
+                    "selected": accounts.selected,
+                }));
+            } else if accounts.accounts.is_empty() {
+                println!(
+                    "No offline account. Add one: horizon-launcher offline-account add <name>"
+                );
+            } else {
+                for a in &accounts.accounts {
+                    let mark = if accounts.selected.as_ref() == Some(&a.name) {
+                        "*"
+                    } else {
+                        " "
+                    };
+                    println!("{mark} {}  ({})", a.name, a.model);
+                }
+            }
+        }
+        OfflineAccountCmd::Add { name, model } => {
+            accounts.add(name.clone(), model)?;
+            accounts.save()?;
+            println!("Added offline account {name}.");
+        }
+        OfflineAccountCmd::Remove { name } => {
+            accounts.remove(&name)?;
+            accounts.save()?;
+            println!("Removed offline account {name}.");
+        }
+        OfflineAccountCmd::Select { name } => {
+            accounts.select(&name)?;
+            accounts.save()?;
+            println!("The game plays offline as {name}.");
+        }
+    }
+    Ok(())
+}
+
 /// What a bug report says first when a newer launcher is out (#18631).
 fn old_launcher_note() -> Option<String> {
     use horizon_launcher::bug_report;

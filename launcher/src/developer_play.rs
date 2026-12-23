@@ -68,10 +68,19 @@ pub(crate) fn command(
             Some(e) => Some(format!("Playing offline: {e}")),
             None => account::take_unsaved(),
         };
-    } else {
+    } else if horizon_launcher::developer_offline::enabled(&tag) {
         horizon_launcher::developer_offline::require_capability(&tag)?;
         horizon_launcher::developer_offline::mark(&mut cmd);
         found.notice = Some(tr(horizon_launcher::developer_offline::NOTICE).into());
+    } else if let Some(acc) =
+        horizon_launcher::offline_accounts::OfflineAccounts::load().selected().cloned()
+    {
+        cmd.arg("--name").arg(&acc.name);
+        found.notice = Some(format!("Playing offline as {}.", acc.name));
+    } else {
+        found.notice = Some(
+            "Playing offline (no Microsoft account that owns Minecraft: Java Edition).".into(),
+        );
     }
     let instance = match (&pack, instance_id.as_deref()) {
         (Some(work), _) => instances::pack_for_launch(work),

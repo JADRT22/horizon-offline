@@ -128,8 +128,15 @@ impl Launcher {
 
         // Not prepared: an owner can have Horizon download Minecraft from Mojang; without an
         // owner there is nothing to play, so signing in comes first.
+        let owner_for_prepare = if horizon_launcher::offline_accounts::selected()
+            || horizon_launcher::developer_offline::selected()
+        {
+            Some(true)
+        } else {
+            self.owner
+        };
         let first = (!prepared && !self.preparing)
-            .then_some(self.owner)
+            .then_some(owner_for_prepare)
             .flatten();
         // No launcher folder with Minecraft on this computer: an owner needs none.
         let no_install = self.settings.minecraft_dir.is_none();
@@ -211,7 +218,9 @@ impl Launcher {
             )),
             None => div().child(prepare),
         };
-        let owner = self.owner == Some(true);
+        let owner = self.owner == Some(true)
+            || horizon_launcher::offline_accounts::selected()
+            || horizon_launcher::developer_offline::selected();
         let minecraft = self.settings.minecraft_dir.as_deref().map_or_else(
             || {
                 div()

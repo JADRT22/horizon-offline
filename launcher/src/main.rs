@@ -591,6 +591,10 @@ struct Launcher {
     args_input: line_edit::LineEdit,
     args_focused: bool,
     args_focus: FocusHandle,
+    /// Offline (cracked) account name input (glass settings card).
+    offline_account_input: line_edit::LineEdit,
+    offline_account_input_focused: bool,
+    offline_account_input_focus: FocusHandle,
     /// Settings' Proxy field, the same way (`proxy`).
     proxy_input: line_edit::LineEdit,
     proxy_focused: bool,

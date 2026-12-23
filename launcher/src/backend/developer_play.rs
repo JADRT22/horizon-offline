@@ -18,16 +18,26 @@ pub fn client_as_with_recheck(
     }
     let sign_in_step = PlayStepTimer::start("reading the sign-in");
     let hint = |refused: String| format!("{refused} {}", crate::i18n::tr(SIGN_IN_HINT));
-    let session = if crate::developer_offline::enabled(tag) && who.is_none() {
-        match crate::developer_offline::require_capability(tag) {
-            Ok(()) => {
-                sign_in_step.done_with("offline");
-                None
+    let offline_account_selected = crate::offline_accounts::OfflineAccounts::load()
+        .selected()
+        .is_some();
+    let session = if (crate::developer_offline::enabled(tag) || offline_account_selected)
+        && who.is_none()
+    {
+        if crate::developer_offline::enabled(tag) {
+            match crate::developer_offline::require_capability(tag) {
+                Ok(()) => {
+                    sign_in_step.done_with("offline");
+                    None
+                }
+                Err(e) => {
+                    sign_in_step.failed(PlayStepFailure::Unavailable);
+                    return Err(e);
+                }
             }
-            Err(e) => {
-                sign_in_step.failed(PlayStepFailure::Unavailable);
-                return Err(e);
-            }
+        } else {
+            sign_in_step.done_with("offline");
+            None
         }
     } else {
         let session = match who {
@@ -85,9 +95,15 @@ pub fn client_as_with_recheck(
         if let Some(e) = account::take_unsaved() {
             eprintln!("{e}");
         }
-    } else {
+    } else if crate::developer_offline::enabled(tag) {
         crate::developer_offline::mark(&mut cmd);
         eprintln!("{}", crate::i18n::tr(crate::developer_offline::NOTICE));
+    } else if let Some(acc) = crate::offline_accounts::OfflineAccounts::load().selected().cloned()
+    {
+        cmd.arg("--name").arg(&acc.name);
+        eprintln!("Playing offline as {}.", acc.name);
+    } else {
+        eprintln!("Playing offline (no Microsoft account that owns Minecraft: Java Edition).");
     }
     append_game_args(&mut cmd);
     Ok((cmd, recheck))

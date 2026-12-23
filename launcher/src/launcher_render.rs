@@ -54,6 +54,7 @@ impl Render for Launcher {
         self.mods.note_focus(window);
         self.github.note_focus(window);
         self.args_focused = self.args_focus.is_focused(window);
+        self.offline_account_input_focused = self.offline_account_input_focus.is_focused(window);
         self.proxy_focused = self.proxy_focus.is_focused(window);
         self.settings_query_focused = self.settings_query_focus.is_focused(window);
         let size = window.viewport_size();
