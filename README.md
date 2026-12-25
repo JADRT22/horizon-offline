@@ -18,9 +18,10 @@ The original Horizon launcher requires a Microsoft account that owns Minecraft: 
 ### New features
 
 - **Offline (cracked) accounts**: create, list, remove, and select offline accounts with a player name and skin model (classic or slim).
+- **Custom skin and cape, fully offline**: pick a local PNG skin (64x64 or 64x32) and cape (up to 64x32) for each offline account in Settings -> Accounts, or with the CLI. The launcher copies both images into `offline-looks/` in its data folder and passes them to the game at start. Only you see them, and the change applies when the game starts again.
 - **Offline play bypass**: when no Microsoft account that owns Minecraft is available, the launcher starts the game in offline mode instead of refusing to launch.
 - **Glass UI**: a card in Settings to manage offline accounts directly from the launcher window.
-- **CLI commands**: full command-line support for managing offline accounts (`offline-account add/list/remove/select`).
+- **CLI commands**: full command-line support for managing offline accounts (`offline-account add/list/remove/select/skin/cape/model`).
 - **Developer offline mode**: the launcher's developer play path also works with offline accounts.
 
 ### Why this fork?
@@ -28,11 +29,11 @@ The original Horizon launcher requires a Microsoft account that owns Minecraft: 
 This fork exists for one reason: **play Minecraft offline without owning the game (with game files already prepared)**.
 
 Compared to other offline launchers:
-- **Simpler**: no custom skin support, no manual .jar selection — just classic or slim models.
-- **Focused**: only the offline play bypass is added. The game, server, and vanilla behavior are unchanged.
+- **Simple**: skins and capes are local PNG files you pick in the launcher, with no online account and no manual .jar selection.
+- **Focused**: only the offline play bypass and local offline looks are added. The game, server, and vanilla behavior are unchanged.
 - **Documented**: clear CLI commands, UI card, and this README in English and Portuguese.
 
-If you need custom skins or manual .jar selection, consider other forks (e.g., gerdaroot/Horizon-Offline-Launcher).
+If you need manual .jar selection, consider other forks (e.g., gerdaroot/Horizon-Offline-Launcher).
 
 ### How it works
 
@@ -48,7 +49,8 @@ If you need custom skins or manual .jar selection, consider other forks (e.g., g
    horizon-launcher offline-account select Steve
    ```
 
-3. Click **Play** in the launcher — the game starts offline as "Steve" without requiring a Microsoft account.
+3. Optional: in Settings -> Accounts, on the offline account's row, click **Skin...** and choose a 64x64 or 64x32 PNG, and **Cape...** and choose a cape PNG (at most 64x32). Use **x** to remove one and the **Model** button to switch between classic and slim.
+4. Click **Play** in the launcher — the game starts offline as "Steve" without requiring a Microsoft account, with your skin and cape on your own player.
 
 The offline account takes priority over Microsoft accounts and developer-offline mode when selected.
 
@@ -64,16 +66,19 @@ For maximum safety:
 ### Limitations
 
 - **Download/preparation** of Minecraft still requires a Microsoft account that owns the game. Only **playing** works offline.
-- **Custom skins** are not supported — only the classic and slim models.
+- **Custom skin and cape** are applied only to your own player, on your own client. Other players still see the default skin, and a change takes effect the next time the game starts.
 - Offline accounts use a deterministic UUID derived from the player name.
 
 ### CLI reference
 
 ```
-horizon-launcher offline-account list              # List all offline accounts
-horizon-launcher offline-account add <name>        # Add an account (--model classic|slim)
-horizon-launcher offline-account remove <name>     # Remove an account
-horizon-launcher offline-account select <name>     # Select an account for play
+horizon-launcher offline-account list                  # List all offline accounts (shows skin/cape when set)
+horizon-launcher offline-account add <name>            # Add an account (--model classic|slim)
+horizon-launcher offline-account remove <name>         # Remove an account (and its copied skin and cape)
+horizon-launcher offline-account select <name>         # Select an account for play
+horizon-launcher offline-account skin <name> <png>     # Set a skin (64x64 or 64x32 PNG); --clear removes it
+horizon-launcher offline-account cape <name> <png>     # Set a cape (at most 64x32 PNG); --clear removes it
+horizon-launcher offline-account model <name> classic|slim  # Change the skin model
 ```
 
 ### Screenshots

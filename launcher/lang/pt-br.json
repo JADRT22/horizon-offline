@@ -1379,5 +1379,18 @@
   "Multiplayer is disabled in offline developer sessions.": "O multijogador está desativado em sessões de desenvolvedor offline.",
   "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
   "Installing the build tools…": "Installing the build tools…",
-  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.",
+  "Skin…": "Skin…",
+  "Change skin…": "Trocar skin…",
+  "Cape…": "Capa…",
+  "Change cape…": "Trocar capa…",
+  "Model: Classic": "Modelo: Clássico",
+  "Model: Slim": "Modelo: Slim",
+  "Choose a PNG": "Escolha um PNG",
+  "Skin and cape apply when the game starts again. Only you see them.": "A skin e a capa valem quando o jogo for aberto de novo. Só você vê.",
+  "Offline (cracked) accounts": "Contas offline (cracked)",
+  "Play without a Microsoft account. Name must follow Minecraft's rules.": "Jogue sem conta Microsoft. O nome precisa seguir as regras do Minecraft.",
+  "No offline account yet.": "Nenhuma conta offline ainda.",
+  "Player name": "Nome do jogador",
+  "Selected": "Selecionada"
 }

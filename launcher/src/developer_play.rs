@@ -76,7 +76,15 @@ pub(crate) fn command(
         horizon_launcher::offline_accounts::OfflineAccounts::load().selected().cloned()
     {
         cmd.arg("--name").arg(&acc.name);
-        found.notice = Some(format!("Playing offline as {}.", acc.name));
+        let looks = horizon_launcher::offline_accounts::apply_looks(
+            &mut cmd,
+            &acc,
+            &horizon_launcher::offline_accounts::OfflineAccounts::looks_dir(),
+        );
+        found.notice = Some(match looks {
+            Some(warn) => format!("Playing offline as {}. {warn}", acc.name),
+            None => format!("Playing offline as {}.", acc.name),
+        });
     } else {
         found.notice = Some(
             "Playing offline (no Microsoft account that owns Minecraft: Java Edition).".into(),

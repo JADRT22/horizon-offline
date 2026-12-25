@@ -2121,5 +2121,18 @@
   "Go back": "Go back",
   "Update this instance, or ask its author for an update made for this game.": "Update this instance, or ask its author for an update made for this game.",
   "The next build tries it, and switches it off if that fails.": "The next build tries it, and switches it off if that fails.",
-  "The game closed unexpectedly: {error}. Its log may say more.": "The game closed unexpectedly: {error}. Its log may say more."
+  "The game closed unexpectedly: {error}. Its log may say more.": "The game closed unexpectedly: {error}. Its log may say more.",
+  "Skin…": "Skin…",
+  "Change skin…": "Change skin…",
+  "Cape…": "Cape…",
+  "Change cape…": "Change cape…",
+  "Model: Classic": "Model: Classic",
+  "Model: Slim": "Model: Slim",
+  "Choose a PNG": "Choose a PNG",
+  "Skin and cape apply when the game starts again. Only you see them.": "Skin and cape apply when the game starts again. Only you see them.",
+  "Offline (cracked) accounts": "Offline (cracked) accounts",
+  "Play without a Microsoft account. Name must follow Minecraft's rules.": "Play without a Microsoft account. Name must follow Minecraft's rules.",
+  "No offline account yet.": "No offline account yet.",
+  "Player name": "Player name",
+  "Selected": "Selected"
 }

@@ -20,9 +20,10 @@ O launcher original do Horizon exige uma conta Microsoft que possua o Minecraft:
 ### Novas funcionalidades
 
 - **Contas offline (cracked)**: crie, liste, remova e selecione contas offline com nome de jogador e modelo de skin (classic ou slim).
+- **Skin e capa personalizadas, totalmente offline**: escolha um PNG local de skin (64x64 ou 64x32) e de capa (até 64x32) para cada conta offline em Configurações -> Contas, ou pela CLI. O launcher copia as duas imagens para `offline-looks/` na pasta de dados dele e as passa ao jogo ao iniciar. Só você vê, e a troca vale quando o jogo for aberto de novo.
 - **Bypass de jogo offline**: quando não há conta Microsoft que possua o Minecraft, o launcher inicia o jogo em modo offline em vez de recusar a inicialização.
 - **Interface glass**: um card em Configurações para gerenciar contas offline diretamente na janela do launcher.
-- **Comandos de CLI**: suporte completo via linha de comando para gerenciar contas offline (`offline-account add/list/remove/select`).
+- **Comandos de CLI**: suporte completo via linha de comando para gerenciar contas offline (`offline-account add/list/remove/select/skin/cape/model`).
 - **Modo offline do desenvolvedor**: o caminho de jogo do desenvolvedor também funciona com contas offline.
 
 ### Por que este fork?
@@ -30,11 +31,11 @@ O launcher original do Horizon exige uma conta Microsoft que possua o Minecraft:
 Este fork existe por um motivo: **jogar Minecraft offline sem possuir o jogo (com os arquivos do jogo ja preparados)**.
 
 Comparado a outros launchers offline:
-- **Mais simples**: sem suporte a skins customizadas, sem seleção manual de .jar — apenas modelos classic ou slim.
-- **Focado**: apenas o bypass de jogo offline é adicionado. O jogo, o servidor e o comportamento vanilla não são alterados.
+- **Simples**: skin e capa são arquivos PNG locais que você escolhe no launcher, sem conta online e sem seleção manual de .jar.
+- **Focado**: só o bypass de jogo offline e as skins locais offline são adicionados. O jogo, o servidor e o comportamento vanilla não são alterados.
 - **Documentado**: comandos CLI claros, card na UI e este README em inglês e português.
 
-Se você precisar de skins customizadas ou seleção manual de .jar, considere outros forks (ex: gerdaroot/Horizon-Offline-Launcher).
+Se você precisar de seleção manual de .jar, considere outros forks (ex: gerdaroot/Horizon-Offline-Launcher).
 
 ### Como funciona
 
@@ -50,7 +51,8 @@ Se você precisar de skins customizadas ou seleção manual de .jar, considere o
    horizon-launcher offline-account select Steve
    ```
 
-3. Clique em **Jogar** no launcher — o jogo inicia offline como "Steve" sem exigir conta Microsoft.
+3. Opcional: em Configurações -> Contas, na linha da conta offline, clique em **Skin…** e escolha um PNG 64x64 ou 64x32, e em **Capa…** e escolha um PNG de capa (até 64x32). Use o **×** para remover e o botão **Modelo** para alternar entre clássico e slim.
+4. Clique em **Jogar** no launcher — o jogo inicia offline como "Steve" sem exigir conta Microsoft, com sua skin e capa no seu próprio jogador.
 
 A conta offline tem prioridade sobre contas Microsoft e o modo offline do desenvolvedor quando selecionada.
 
@@ -66,20 +68,19 @@ Para máxima segurança:
 ### Limitações
 
 - O **download/preparação** do Minecraft ainda exige uma conta Microsoft que possua o jogo. Apenas **jogar** funciona offline.
-- **Skins personalizadas** não são suportadas — apenas os modelos classic e slim.
+- **Skin e capa personalizadas** são aplicadas só ao seu próprio jogador, no seu cliente. Os outros jogadores continuam vendo a skin padrão, e a troca vale na próxima vez que o jogo abrir.
 - Contas offline usam um UUID determinístico derivado do nome do jogador.
-
-### Quer skins personalizadas vinculadas ao seu nick?
-
-Este fork não suporta isso. Use o **[Elyhorizon](https://github.com/kkerneldev/Elyhorizon)**: um fork do Horizon com contas grátis do **[Ely.by](https://ely.by/)**. Você cria uma conta grátis, escolhe um nick e uma skin, e a skin aparece no jogo. Releases: https://github.com/kkerneldev/Elyhorizon/releases
 
 ### Referência da CLI
 
 ```
-horizon-launcher offline-account list              # Lista todas as contas offline
-horizon-launcher offline-account add <nome>        # Adiciona uma conta (--model classic|slim)
-horizon-launcher offline-account remove <nome>     # Remove uma conta
-horizon-launcher offline-account select <nome>     # Seleciona uma conta para jogar
+horizon-launcher offline-account list                        # Lista as contas offline (mostra skin/capa quando definidas)
+horizon-launcher offline-account add <nome>                  # Adiciona uma conta (--model classic|slim)
+horizon-launcher offline-account remove <nome>               # Remove uma conta (e a skin e a capa copiadas)
+horizon-launcher offline-account select <nome>               # Seleciona uma conta para jogar
+horizon-launcher offline-account skin <nome> <png>           # Define a skin (PNG 64x64 ou 64x32); --clear remove
+horizon-launcher offline-account cape <nome> <png>           # Define a capa (PNG de até 64x32); --clear remove
+horizon-launcher offline-account model <nome> classic|slim   # Troca o modelo da skin
 ```
 
 ### Capturas de tela

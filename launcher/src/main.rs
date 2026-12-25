@@ -610,6 +610,8 @@ struct Launcher {
     offline_account_input: line_edit::LineEdit,
     offline_account_input_focused: bool,
     offline_account_input_focus: FocusHandle,
+    /// Why the last offline account skin, cape or model change failed (glass settings card).
+    offline_look_error: Option<String>,
     /// Settings' Proxy field, the same way (`proxy`).
     proxy_input: line_edit::LineEdit,
     proxy_focused: bool,

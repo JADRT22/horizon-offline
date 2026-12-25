@@ -101,7 +101,15 @@ pub fn client_as_with_recheck(
     } else if let Some(acc) = crate::offline_accounts::OfflineAccounts::load().selected().cloned()
     {
         cmd.arg("--name").arg(&acc.name);
+        let looks = crate::offline_accounts::apply_looks(
+            &mut cmd,
+            &acc,
+            &crate::offline_accounts::OfflineAccounts::looks_dir(),
+        );
         eprintln!("Playing offline as {}.", acc.name);
+        if let Some(warn) = looks {
+            eprintln!("{warn}");
+        }
     } else {
         eprintln!("Playing offline (no Microsoft account that owns Minecraft: Java Edition).");
     }

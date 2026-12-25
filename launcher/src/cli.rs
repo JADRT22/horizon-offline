@@ -161,6 +161,33 @@ enum OfflineAccountCmd {
     Remove { name: String },
     /// Play as this offline account
     Select { name: String },
+    /// Use a PNG as this account's skin (64x64 or 64x32), copied into the launcher's data folder
+    Skin {
+        /// The offline account
+        name: String,
+        /// The PNG file to use (a 64x64 or 64x32 skin)
+        png: Option<String>,
+        /// Remove the custom skin
+        #[arg(long, conflicts_with = "png")]
+        clear: bool,
+    },
+    /// Use a PNG as this account's cape (at most 64x32), copied into the launcher's data folder
+    Cape {
+        /// The offline account
+        name: String,
+        /// The PNG file to use (a cape, at most 64x32)
+        png: Option<String>,
+        /// Remove the custom cape
+        #[arg(long, conflicts_with = "png")]
+        clear: bool,
+    },
+    /// Change this account's skin model
+    Model {
+        /// The offline account
+        name: String,
+        /// Skin model: classic or slim
+        model: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2359,6 +2386,8 @@ fn offline_account_command(action: OfflineAccountCmd, as_json: bool) -> Result<(
                     "accounts": accounts.accounts.iter().map(|a| serde_json::json!({
                         "name": a.name,
                         "model": a.model,
+                        "skin": a.skin.is_some(),
+                        "cape": a.cape.is_some(),
                         "selected": accounts.selected.as_ref() == Some(&a.name),
                     })).collect::<Vec<_>>(),
                     "selected": accounts.selected,
@@ -2374,7 +2403,19 @@ fn offline_account_command(action: OfflineAccountCmd, as_json: bool) -> Result<(
                     } else {
                         " "
                     };
-                    println!("{mark} {}  ({})", a.name, a.model);
+                    let mut looks = Vec::new();
+                    if a.skin.is_some() {
+                        looks.push("skin");
+                    }
+                    if a.cape.is_some() {
+                        looks.push("cape");
+                    }
+                    let looks = if looks.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {}", looks.join(", "))
+                    };
+                    println!("{mark} {}  ({}{looks})", a.name, a.model);
                 }
             }
         }
@@ -2392,6 +2433,54 @@ fn offline_account_command(action: OfflineAccountCmd, as_json: bool) -> Result<(
             accounts.select(&name)?;
             accounts.save()?;
             println!("The game plays offline as {name}.");
+        }
+        OfflineAccountCmd::Skin { name, png, clear } => {
+            set_look_command(&mut accounts, &name, png.as_deref(), clear, true)?;
+        }
+        OfflineAccountCmd::Cape { name, png, clear } => {
+            set_look_command(&mut accounts, &name, png.as_deref(), clear, false)?;
+        }
+        OfflineAccountCmd::Model { name, model } => {
+            accounts.set_model(&name, &model)?;
+            accounts.save()?;
+            println!("The model of {name} is now {model}.");
+        }
+    }
+    Ok(())
+}
+
+/// Sets or clears one offline account's skin (`skin == true`) or cape, then saves.
+fn set_look_command(
+    accounts: &mut horizon_launcher::offline_accounts::OfflineAccounts,
+    name: &str,
+    png: Option<&str>,
+    clear: bool,
+    skin: bool,
+) -> Result<(), String> {
+    let what = if skin { "skin" } else { "cape" };
+    match (clear, png) {
+        (true, _) => {
+            if skin {
+                accounts.clear_skin(name)?;
+            } else {
+                accounts.clear_cape(name)?;
+            }
+            accounts.save()?;
+            println!("Removed {name}'s {what}.");
+        }
+        (false, Some(png)) => {
+            if skin {
+                accounts.set_skin(name, std::path::Path::new(png))?;
+            } else {
+                accounts.set_cape(name, std::path::Path::new(png))?;
+            }
+            accounts.save()?;
+            println!("Set {name}'s {what} from {png}.");
+        }
+        (false, None) => {
+            return Err(format!(
+                "usage: horizon-launcher offline-account {what} <name> <png> (or --clear)"
+            ));
         }
     }
     Ok(())

@@ -225,59 +225,151 @@ impl Launcher {
                 let selected = oa.selected.as_ref() == Some(&a.name);
                 let remove_name = a.name.clone();
                 let select_name = a.name.clone();
+                let skin_clear_name = a.name.clone();
+                let cape_clear_name = a.name.clone();
+                let model_name = a.name.clone();
+                let model_next = if a.model == "slim" { "classic" } else { "slim" };
+                let skin_set = a.skin.is_some();
+                let cape_set = a.cape.is_some();
+                let model_label = if a.model == "slim" {
+                    tr("Model: Slim")
+                } else {
+                    tr("Model: Classic")
+                };
+                let mut clear_skin_btn = None;
+                if skin_set {
+                    clear_skin_btn = Some(
+                        ui::quiet(
+                            format!("offline-skin-clear-{}", a.name),
+                            "\u{00d7}",
+                            28.,
+                            &t,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
+                            let result = o.clear_skin(&skin_clear_name).and_then(|()| o.save());
+                            this.offline_look_error = result.err();
+                            cx.notify();
+                        })),
+                    );
+                }
+                let mut clear_cape_btn = None;
+                if cape_set {
+                    clear_cape_btn = Some(
+                        ui::quiet(
+                            format!("offline-cape-clear-{}", a.name),
+                            "\u{00d7}",
+                            28.,
+                            &t,
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
+                            let result = o.clear_cape(&cape_clear_name).and_then(|()| o.save());
+                            this.offline_look_error = result.err();
+                            cx.notify();
+                        })),
+                    );
+                }
+                let name_for_skin = a.name.clone();
+                let name_for_cape = a.name.clone();
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .h(px(40.))
+                    .flex_col()
+                    .gap(px(4.))
+                    .py(px(8.))
                     .px(px(16.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(10.))
+                            .justify_between()
                             .child(
                                 div()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(if selected {
-                                        ui::color(horizon_theme::glass::ACCENT)
-                                    } else {
-                                        white(0.2)
-                                    }),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(10.))
+                                    .child(
+                                        div()
+                                            .size(px(8.))
+                                            .rounded_full()
+                                            .bg(if selected {
+                                                ui::color(horizon_theme::glass::ACCENT)
+                                            } else {
+                                                white(0.2)
+                                            }),
+                                    )
+                                    .child(
+                                        ui::text(14., FontWeight::NORMAL, if selected { ink::FULL } else { ink::BODY })
+                                            .child(a.name.clone()),
+                                    )
+                                    .child(
+                                        ui::text(12., FontWeight::NORMAL, ink::QUIET).child(format!("({})", a.model)),
+                                    ),
                             )
                             .child(
-                                ui::text(14., FontWeight::NORMAL, if selected { ink::FULL } else { ink::BODY })
-                                    .child(a.name.clone()),
-                            )
-                            .child(
-                                ui::text(12., FontWeight::NORMAL, ink::QUIET).child(format!("({})", a.model)),
+                                div()
+                                    .flex()
+                                    .gap(px(6.))
+                                    .child(
+                                        ui::quiet("offline-select", if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
+                                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                                let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
+                                                let _ = o.select(&select_name);
+                                                let _ = o.save();
+                                                cx.notify();
+                                                let _ = this;
+                                            })),
+                                    )
+                                    .child(
+                                        ui::quiet("offline-remove", tr("Remove"), 28., &t).on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
+                                                let result = o.remove(&remove_name).and_then(|()| o.save());
+                                                this.offline_look_error = result.err();
+                                                cx.notify();
+                                            },
+                                        )),
+                                    ),
                             ),
                     )
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
+                            .items_center()
                             .gap(px(6.))
                             .child(
-                                ui::quiet("offline-select", if selected { tr("Selected") } else { tr("Play as") }, 28., &t)
+                                ui::quiet(
+                                    format!("offline-skin-{}", a.name),
+                                    if skin_set { tr("Change skin\u{2026}") } else { tr("Skin\u{2026}") },
+                                    28.,
+                                    &t,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.choose_offline_look(name_for_skin.clone(), false, cx);
+                                })),
+                            )
+                            .children(clear_skin_btn)
+                            .child(
+                                ui::quiet(
+                                    format!("offline-cape-{}", a.name),
+                                    if cape_set { tr("Change cape\u{2026}") } else { tr("Cape\u{2026}") },
+                                    28.,
+                                    &t,
+                                )
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    this.choose_offline_look(name_for_cape.clone(), true, cx);
+                                })),
+                            )
+                            .children(clear_cape_btn)
+                            .child(
+                                ui::quiet(format!("offline-model-{}", a.name), model_label, 28., &t)
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        let _ = o.select(&select_name);
-                                        let _ = o.save();
+                                        let result = o.set_model(&model_name, model_next).and_then(|()| o.save());
+                                        this.offline_look_error = result.err();
                                         cx.notify();
-                                        let _ = this;
                                     })),
-                            )
-                            .child(
-                                ui::quiet("offline-remove", tr("Remove"), 28., &t).on_click(cx.listener(
-                                    move |this, _: &ClickEvent, _, cx| {
-                                        let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
-                                        let _ = o.remove(&remove_name);
-                                        let _ = o.save();
-                                        cx.notify();
-                                        let _ = this;
-                                    },
-                                )),
                             ),
                     )
                     .into_any_element()
@@ -389,6 +481,12 @@ impl Launcher {
                     .mt(px(4.))
                     .child(tr("Play without a Microsoft account. Name must follow Minecraft's rules.")),
             )
+            .children(self.offline_look_error.clone().map(|err| {
+                ui::text(12., FontWeight::NORMAL, ink::FULL)
+                    .mt(px(8.))
+                    .text_color(ui::danger())
+                    .child(err)
+            }))
             .child(div().mt(px(12.)).child(rows_el))
             .child(
                 div()
@@ -398,5 +496,43 @@ impl Launcher {
                     .child(input_el.flex_1())
                     .child(add_btn),
             )
+            .child(
+                ui::text(12., FontWeight::NORMAL, ink::QUIET)
+                    .mt(px(10.))
+                    .child(tr(
+                        "Skin and cape apply when the game starts again. Only you see them.",
+                    )),
+            )
+    }
+
+    /// Opens the system file picker for an offline account's skin (`cape == false`) or cape,
+    /// copies the chosen PNG into `offline-looks/` and records why it was refused, if it was.
+    fn choose_offline_look(&mut self, name: String, cape: bool, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(tr("Choose a PNG").to_string().into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(mut paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.pop() else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let mut o = horizon_launcher::offline_accounts::OfflineAccounts::load();
+                let result = if cape {
+                    o.set_cape(&name, &path)
+                } else {
+                    o.set_skin(&name, &path)
+                }
+                .and_then(|()| o.save());
+                this.offline_look_error = result.err();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
