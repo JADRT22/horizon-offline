@@ -1575,16 +1575,19 @@ impl Game<'_> {
                 .filter(|g| u32::try_from(g.entity_id).map_or(true, |id| combat.visits(id)))
                 .map(|g| g.conn)
                 .collect();
+            let attack = self.attack_made_by(attacker.as_ref().map_or(0, |(id, _)| *id as i32));
             for conn in guests {
                 let push = self.as_guest(conn, |g| {
-                    g.explosion_hurt_player(
-                        &context,
-                        radius,
-                        damage_type,
-                        exploding,
-                        attacker.as_ref(),
-                        blast_source.as_ref(),
-                    )
+                    g.with_attack(attack.clone(), |g| {
+                        g.explosion_hurt_player(
+                            &context,
+                            radius,
+                            damage_type,
+                            exploding,
+                            attacker.as_ref(),
+                            blast_source.as_ref(),
+                        )
+                    })
                 });
                 if let Some(Some(push)) = push {
                     pushed.push((conn, push));
@@ -1888,8 +1891,10 @@ impl Game<'_> {
                 if destroyed {
                     match self.refresh_entity_handle(entity, handle) {
                         Some(EntityHandle::Item(i)) => {
-                            let id = self.dropped[i].id;
-                            self.note_leave(id, mod_api::LeaveReason::Discarded, None);
+                            // The stack goes with it: without it mods' leave search
+                            // the list for the item.
+                            let (id, stack) = (self.dropped[i].id, self.dropped[i].stack.clone());
+                            self.note_leave(id, mod_api::LeaveReason::Discarded, Some(&stack));
                             self.dropped.remove(i);
                         }
                         Some(EntityHandle::Orb(i)) => {
@@ -1908,11 +1913,15 @@ impl Game<'_> {
                     &mut velocity,
                 );
                 let push = Vec3::new(velocity[0], velocity[1], velocity[2]);
+                // A destroyed item or orb is out of its list: looking for it would read
+                // the whole list, to find nothing to push.
+                if destroyed {
+                    continue;
+                }
                 let Some(handle) = self.refresh_entity_handle(entity, handle) else {
                     continue;
                 };
                 match handle {
-                    EntityHandle::Item(_) | EntityHandle::Orb(_) if destroyed => {}
                     EntityHandle::Cart(i) => {
                         self.carts.update(i, |cart| cart.push_from_explosion(push))
                     }

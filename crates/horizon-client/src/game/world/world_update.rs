@@ -78,6 +78,48 @@ impl Game<'_> {
     pub(in crate::game) fn clean_stack(&self, stack: &mut horizon_client::items::ItemStack) {
         horizon_client::item_data::clean_stack(stack, &self.items().component_defaults);
     }
+    /// `ItemStack.CODEC` ([`Self::clean_stack`]) on the stack a saved compound keeps under `key`, for the
+    /// holders whose compound stays the source of their next save. True when it changed.
+    pub(in crate::game) fn clean_saved_stack(
+        &self,
+        tag: &mut horizon_core::nbt::Tag,
+        key: &str,
+    ) -> bool {
+        use horizon_core::nbt::Tag;
+        let Some(mut stack) = tag.get(key).and_then(horizon_client::save::item_from_nbt) else {
+            return false;
+        };
+        let Some(Tag::Compound(saved)) = tag.get_mut(key) else {
+            return false;
+        };
+        let Some(Tag::Compound(components)) = saved.get_mut(&"components".into()) else {
+            return false;
+        };
+        // Decoding can already omit defaults such as empty writable book content.
+        // Compare with the saved patch after both steps, retaining the original
+        // values so that nested stacks keep their tracked identities.
+        self.clean_stack(&mut stack);
+        let encoded = horizon_client::save::item_to_nbt(&stack);
+        let before = components.len();
+        if let Some(Tag::Compound(kept)) = encoded.get("components") {
+            components.retain(|key, _| {
+                let Ok(key) = key.to_string() else {
+                    return false;
+                };
+                let (removal, id) = match key.strip_prefix('!') {
+                    Some(id) => ("!", id),
+                    None => ("", &*key),
+                };
+                let id = horizon_world::datafix::dynamic::namespaced(id);
+                kept.contains_key(&format!("{removal}{id}").as_str().into())
+            });
+            if !components.is_empty() {
+                return components.len() != before;
+            }
+        }
+        saved.remove(&"components".into());
+        true
+    }
     /// `ItemStack.CODEC` (`applyPatch`) on the stacks of the block entities in the
     /// chunks loaded this frame: a value equal to its item's prototype in this
     /// world's item table leaves the patch (`BlockEntity::clean_stacks`).
@@ -86,6 +128,9 @@ impl Game<'_> {
             return;
         }
         let prototypes = self.items().component_defaults.clone();
+        use horizon_core::nbt::Tag;
+        // A decorated pot is kept as its saved compound, which the next save writes again.
+        let mut pots = Vec::new();
         for &(x, z, _) in &self.world.loaded_chunks {
             let Some(saved) = self
                 .world
@@ -95,6 +140,14 @@ impl Game<'_> {
             else {
                 continue;
             };
+            for (index, tag) in saved.block_entities.iter().enumerate() {
+                if tag.get("id") == Some(&Tag::String("minecraft:decorated_pot".into())) {
+                    let mut pot = tag.clone();
+                    if self.clean_saved_stack(&mut pot, "item") {
+                        pots.push(((x, z), index, pot));
+                    }
+                }
+            }
             for (at, _) in &saved.block_entity_sources {
                 // `get_mut` wakes a sleeping entity: only one with a stack to clean.
                 let stale = self
@@ -106,6 +159,14 @@ impl Game<'_> {
                     entity.clean_stacks(&prototypes);
                 }
             }
+        }
+        // The saved lists have not changed since the scan. Keep each entry in its
+        // original chunk and slot, regardless of how its coordinates were encoded.
+        for (key, index, pot) in pots {
+            self.world.chunks.mutate_chunk(key, |chunk| {
+                let saved = Arc::make_mut(chunk).saved.as_mut().unwrap();
+                Arc::make_mut(saved).block_entities[index] = pot;
+            });
         }
     }
     pub(super) fn clear_lod(&mut self) {
@@ -155,6 +216,56 @@ impl Game<'_> {
             server.ack_lod_eviction(target);
         }
     }
+    /// Local disk-backed `ServerTerrain` for the current remote level (with
+    /// optional read-only Bobby fallback and seedless validation). Returns
+    /// `None` for friend worlds and splitscreen guests.
+    fn server_terrain_source(
+        &mut self,
+    ) -> Option<Arc<horizon_client::server_terrain::ServerTerrain>> {
+        let remote = self.remote.as_ref()?;
+        if self.options.split_guest
+            || remote
+                .session
+                .address
+                .starts_with(horizon_client::net::FRIEND)
+        {
+            return None;
+        }
+        let home = std::env::current_dir().ok()?;
+        use horizon_client::server_terrain as terrain;
+        let address = &remote.session.address;
+        let root = home.join("server-terrain");
+        let dir = terrain::level_dir(&root, address, remote.hashed_seed, &remote.level);
+        self.lod_level = Some(remote.level.clone());
+        // Past them, the player's Bobby cache of the level, only read.
+        let bobby = terrain::bobby_level_dir(
+            &terrain::minecraft_dir().join(".bobby"),
+            address,
+            remote.hashed_seed,
+            &remote.level,
+        )
+        .map(|bobby| {
+            log::info!(
+                "Horizon: far terrain also reads Bobby's chunks of {}",
+                remote.level
+            );
+            let registry = self.pack.assets.registry;
+            let biomes = self.res.biomes().clone();
+            let dimension = &remote.dimension;
+            let layout =
+                horizon_client::chunk::ColumnLayout::of_level(dimension.min_y, dimension.height);
+            let sky_light = dimension.has_skylight;
+            let decode: terrain::DecodeChunk =
+                Box::new(move |root: &horizon_core::nbt::NamedTag| {
+                    horizon_client::save::decode_lit(root, registry, &biomes, layout, sky_light)
+                });
+            terrain::Bobby::new(bobby, decode, self.res.facts())
+        });
+        let validate = remote.session.biome_seed().is_none() && !self.lod_cache_validated;
+        Some(terrain::ServerTerrain::with_bobby_and_validation(
+            dir, bobby, validate,
+        ))
+    }
     pub(super) fn prepare_lod(&mut self) {
         self.service_integrated_lod_eviction();
         let in_world = self.renderer.is_some() && self.player.is_some() && self.title.is_none();
@@ -189,7 +300,7 @@ impl Game<'_> {
         {
             self.clear_lod_for_world_entry();
         }
-        if self.lod_cache_invalidated
+        if (self.lod_cache_invalidated && self.server_far_terrain().is_none())
             || self.lod_source_attempted
             || self.export_server_calls_blocked()
         {
@@ -197,74 +308,30 @@ impl Game<'_> {
         }
         self.lod_level = None;
         let dim = self.dim;
-        let source = match (&self.integrated, self.server_far_terrain(), &self.remote) {
-            (Some(server), ..) => {
-                let Some(source) = server.poll_lod_source(dim, &mut self.lod_request) else {
-                    return;
-                };
-                Some(source)
-            }
-            (None, Some(offer), Some(remote)) => {
-                let states = self.res.facts().states.len() as u32;
-                let biomes = self.res.biomes().index.clone();
-                let source: Arc<dyn horizon_client::streaming::LodSource> =
-                    remote.session.far_terrain(offer, biomes, states);
-                Some(source)
-            }
-            // A friend's world (a new code at every share) or a splitscreen
-            // guest's (the player's own world, its other guests writing the
-            // same folder): nothing to keep.
-            (None, None, Some(remote))
-                if self.options.split_guest
-                    || remote
-                        .session
-                        .address
-                        .starts_with(horizon_client::net::FRIEND) =>
-            {
-                None
-            }
+        let offer = self.server_far_terrain();
+        let source = if let Some(server) = &self.integrated {
+            let Some(source) = server.poll_lod_source(dim, &mut self.lod_request) else {
+                return;
+            };
+            Some(source)
+        } else if let (Some(offer), Some(remote)) = (offer, &self.remote) {
+            let states = self.res.facts().states.len() as u32;
+            let biomes = self.res.biomes().index.clone();
+            let remote_source: Arc<dyn horizon_client::streaming::LodSource> =
+                remote.session.far_terrain(offer, biomes, states);
+            let source = if self.lod_cache_invalidated {
+                remote_source
+            } else if let Some(local) = self.server_terrain_source() {
+                local.overlay(remote_source)
+            } else {
+                remote_source
+            };
+            Some(source)
+        } else if self.remote.is_some() {
             // No offer from a server: draw what it sent, on this visit and before.
-            (None, None, Some(remote)) => std::env::current_dir().ok().map(|home| {
-                use horizon_client::server_terrain as terrain;
-                let address = &remote.session.address;
-                let root = home.join("server-terrain");
-                let dir = terrain::level_dir(&root, address, remote.hashed_seed, &remote.level);
-                self.lod_level = Some(remote.level.clone());
-                // Past them, the player's Bobby cache of the level, only read.
-                let bobby = terrain::bobby_level_dir(
-                    &terrain::minecraft_dir().join(".bobby"),
-                    address,
-                    remote.hashed_seed,
-                    &remote.level,
-                )
-                .map(|bobby| {
-                    log::info!(
-                        "Horizon: far terrain also reads Bobby's chunks of {}",
-                        remote.level
-                    );
-                    let registry = self.pack.assets.registry;
-                    let biomes = self.res.biomes().clone();
-                    let dimension = &remote.dimension;
-                    let layout = horizon_client::chunk::ColumnLayout::of_level(
-                        dimension.min_y,
-                        dimension.height,
-                    );
-                    let sky_light = dimension.has_skylight;
-                    let decode: terrain::DecodeChunk =
-                        Box::new(move |root: &horizon_core::nbt::NamedTag| {
-                            horizon_client::save::decode_lit(
-                                root, registry, &biomes, layout, sky_light,
-                            )
-                        });
-                    terrain::Bobby::new(bobby, decode, self.res.facts())
-                });
-                terrain::ServerTerrain::with_bobby_and_validation(
-                    dir,
-                    bobby,
-                    remote.session.biome_seed().is_none() && !self.lod_cache_validated,
-                ) as _
-            }),
-            _ => Some(self.streaming.lod_source()),
+            self.server_terrain_source().map(|local| local as _)
+        } else {
+            Some(self.streaming.lod_source())
         };
         self.lod_source_attempted = true;
         let arm_first_load = std::mem::take(&mut self.lod_first_load);
@@ -292,6 +359,9 @@ impl Game<'_> {
         {
             self.lod_cache_invalidated = true;
             self.clear_lod();
+            if self.server_far_terrain().is_some() {
+                self.prepare_lod();
+            }
         } else if self
             .lod
             .as_ref()
@@ -656,6 +726,7 @@ impl Game<'_> {
     pub(in crate::game) fn save_departing_chunk_keys(&mut self, keys: &[(i32, i32)]) -> bool {
         use horizon_core::provenance::{Pass, Place};
         self.sync_dirty_tick_chunks();
+        self.save_items_of(keys);
         let mut census = self.collect_chunk_provenance(keys.iter().copied());
         let timing = Instant::now();
         let modified = horizon_client::spans::time("with_entities", || {
@@ -841,6 +912,8 @@ impl Game<'_> {
         };
         self.view_arriving = view_arriving;
         let arriving = view_arriving || self.remote_backlog_delays_frame();
+        // Whether a smaller view has settled in this call.
+        let mut settled = false;
         // Which far tiles a zoom magnifies (`lod::ZoomAim`), read before
         // `self.renderer.as_mut()` below borrows self mutably for the rest of
         // this function. Cheap: trigonometry on one angle, or None when the
@@ -948,12 +1021,8 @@ impl Game<'_> {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
                 renderer.release_settled_memory();
-                self.streaming.shrink_to_fit();
-                self.world.chunks.shrink_to_fit();
-                self.world.inhabited.shrink_to_fit();
                 self.pending_uploads.shrink_to_fit();
-                horizon_threads::release_everywhere();
-                log::info!("{}", horizon_threads::release_summary());
+                settled = true;
             }
             if let (Some(lod), Some(player)) = (&mut self.lod, &self.player) {
                 let lod_distance = far_distance.min(horizon_client::lod::MAX_CHUNKS);
@@ -1012,19 +1081,35 @@ impl Game<'_> {
         if self.renderer.is_none() && self.release_settled_now(now) && !self.streaming.busy() {
             self.release_when_settled = false;
             self.release_last_unload = None;
-            self.streaming.shrink_to_fit();
-            self.world.chunks.shrink_to_fit();
-            self.world.inhabited.shrink_to_fit();
             self.streaming.forget_kept_starts();
             if let Some(host) = self.lan.as_mut() {
                 host.hub.encoder.shrink_to_fit();
+                host.states.shrink_to_fit();
             }
+            settled = true;
+        }
+        if settled {
+            self.shrink_level_tables();
             horizon_threads::release_everywhere();
             log::info!("{}", horizon_threads::release_summary());
         }
         if self.renderer.is_none() && self.remote.is_none() && self.level_pass.first {
             prune_server_lod_decoded_periodically(&self.save, &self.levels, now);
         }
+    }
+    /// A map or list keeps the room of its fullest moment. These hold an entry for each column,
+    /// mob or block entity of the level, so a smaller view that has settled needs far less of it.
+    fn shrink_level_tables(&mut self) {
+        self.streaming.shrink_to_fit();
+        self.world.chunks.shrink_to_fit();
+        self.world.inhabited.shrink_to_fit();
+        self.world.block_entities.shrink_to_fit();
+        self.block_ticks.shrink_to_fit();
+        self.random_tick_sections.shrink_to_fit();
+        self.portals.sections.shrink_to_fit();
+        self.portals.travel_sections.shrink_to_fit();
+        self.mobs.shrink_to_fit();
+        self.spawners.shrink_to_fit();
     }
     /// Run `f` inside a local player block-edit scope so writes record `World::immediate_sections`.
     pub(in crate::game) fn with_player_block_edit<T>(

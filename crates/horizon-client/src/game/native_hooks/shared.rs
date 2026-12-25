@@ -3159,7 +3159,10 @@ impl Game<'_> {
     /// where the WebAssembly mod of the same id kept its storage, so a
     /// player's settings carry over. Not created here.
     pub(super) fn native_data_dir(&self, mod_id: &str) -> PathBuf {
-        Self::mod_data_root().join(mod_id)
+        self.mods
+            .data_root
+            .get_or_init(Self::mod_data_root)
+            .join(mod_id)
     }
     pub(super) fn mod_data_root() -> PathBuf {
         Self::game_dir()
@@ -3177,7 +3180,7 @@ impl Game<'_> {
     /// Shows these recipes in the panel instead of its items, as many as
     /// fit a page, under `title` and a back button, with a row of `tabs`
     /// (each an icon; `tab` is the selected one) between them. At most 256
-    /// recipes and 16 tabs; no recipes shows the items again. The same title
+    /// recipes and 64 tabs; no recipes shows the items again. The same title
     /// and tab again keep the page the player turned to.
     pub(super) fn native_panel_recipes(
         &mut self,
@@ -4365,10 +4368,10 @@ impl Game<'_> {
             if !m.default_enabled {
                 self.settings.mods.default_off.insert(m.id.clone());
             }
-            self.settings
-                .mods
-                .info
-                .insert(m.id.clone(), horizon_client::mod_list::ModInfo::of(m, None));
+            self.settings.mods.info.insert(
+                m.id.clone(),
+                horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()),
+            );
             Installed {
                 id: m.id.clone(),
                 title: [m.name.as_str(), " ", m.version.as_str()].concat(),
@@ -4378,10 +4381,29 @@ impl Game<'_> {
                 native: None,
             }
         }));
+        let refused: Vec<_> = (native.refused().iter())
+            .map(|package| {
+                let m = &package.manifest;
+                self.settings.mods.info.insert(
+                    m.id.clone(),
+                    horizon_client::mod_list::ModInfo::of(m, package.icon.as_ref()),
+                );
+                Installed {
+                    id: m.id.clone(),
+                    title: [m.name.as_str(), " ", m.version.as_str()].concat(),
+                    description: m.description.clone(),
+                    problem: crate::entry::code_refusal(&m.id)
+                        .map(|why| format!("Not loaded: {why}")),
+                    dev: false,
+                    native: None,
+                }
+            })
+            .collect();
         self.settings
             .mods
             .installed
-            .retain(|row| !rows.iter().any(|code| code.id == row.id));
+            .retain(|row| !(rows.iter().chain(&refused)).any(|code| code.id == row.id));
+        self.settings.mods.installed.extend(refused);
         for mut row in rows {
             let settings = self.native_page_settings(&row.id);
             let mappings: Vec<KeyMapping> = registered
@@ -4430,6 +4452,23 @@ impl Game<'_> {
                         value,
                     },
                     (_, mod_api::SettingValue::Color(rgb)) => NativeSettingValue::Color(rgb),
+                    (mod_api::SettingKind::TextLine { max_len, .. }, _) => {
+                        NativeSettingValue::Text {
+                            value: spec
+                                .read_text(self.whole_setting(mod_id, &spec.key).as_deref())
+                                .unwrap_or_default(),
+                            max_len: *max_len,
+                        }
+                    }
+                    (mod_api::SettingKind::TextList { max_len, .. }, _) => {
+                        NativeSettingValue::TextList {
+                            values: spec
+                                .read_text_list(self.whole_setting(mod_id, &spec.key).as_deref())
+                                .unwrap_or_default(),
+                            max_len: *max_len,
+                            most: mod_api::SETTING_LIST_MAX,
+                        }
+                    }
                     _ => NativeSettingValue::Toggle(false),
                 };
                 NativeSetting {
@@ -4459,18 +4498,37 @@ impl Game<'_> {
             return;
         };
         let (id, key) = (row.id.clone(), setting.key.clone());
-        let value = match &setting.value {
-            NativeSettingValue::Toggle(on) => mod_api::SettingValue::Toggle(*on),
-            NativeSettingValue::Choice { index, .. } => mod_api::SettingValue::Choice(*index),
-            NativeSettingValue::Range { value, .. } => mod_api::SettingValue::Range(*value),
-            NativeSettingValue::Color(rgb) => mod_api::SettingValue::Color(*rgb),
-        };
-        let kept = mod_api::__private::setting(&id, &key).and_then(|spec| spec.store(value));
+        let spec = mod_api::__private::setting(&id, &key);
+        let kept = spec.and_then(|spec| match &setting.value {
+            NativeSettingValue::Toggle(on) => spec.store(mod_api::SettingValue::Toggle(*on)),
+            NativeSettingValue::Choice { index, .. } => {
+                spec.store(mod_api::SettingValue::Choice(*index))
+            }
+            NativeSettingValue::Range { value, .. } => {
+                spec.store(mod_api::SettingValue::Range(*value))
+            }
+            NativeSettingValue::Color(rgb) => spec.store(mod_api::SettingValue::Color(*rgb)),
+            NativeSettingValue::Text { value, .. } => spec.store_texts(std::slice::from_ref(value)),
+            NativeSettingValue::TextList { values, .. } => spec.store_texts(values),
+        });
+        let text = matches!(
+            setting.value,
+            NativeSettingValue::Text { .. } | NativeSettingValue::TextList { .. }
+        );
         let Some(kept) = kept else {
+            // A list too long to keep: the page goes back to what is kept.
+            if text {
+                self.native_settings_refresh(i);
+            }
             return;
         };
         if self.store_setting(&id, &key, &kept) {
             self.native_setting_changed(&id, &key);
+        }
+        // The mod may have rewritten the value on hearing of it, or the write failed: the page
+        // shows what is kept, so the next edit starts from that.
+        if text {
+            self.native_settings_refresh(i);
         }
     }
     /// Native mod `i`'s page opened: its settings' kept values read again.
@@ -4622,6 +4680,12 @@ impl Game<'_> {
             blocks_per_pixel: finite(m.blocks_per_pixel, 0.5, 4.0),
             ..m
         })
+    }
+    /// Markers native mods put on the minimap this frame.
+    pub(super) fn native_minimap_markers_now(&self) -> Vec<mod_api::MinimapMarker> {
+        let mut markers = Vec::new();
+        self.native_minimap_markers(&mut markers);
+        markers
     }
 }
 
@@ -5375,7 +5439,14 @@ mod tests {
             let error = root.unwrap_err().to_string();
             assert!(error.contains("be_test:shared"), "{error}");
             assert!(error.contains("be_test:missing"), "{error}");
-            assert!(!std::path::Path::new(".horizon-cache").exists());
+            // Nothing was prepared: at most the lock the preparation ran under.
+            for entry in std::fs::read_dir(".horizon-cache/mod-content")
+                .into_iter()
+                .flatten()
+            {
+                let path = entry.unwrap().path();
+                assert_eq!(path.extension(), Some("lock".as_ref()), "{path:?}");
+            }
             return;
         }
         if let Some(id) = unknown {
@@ -7280,7 +7351,7 @@ pub(super) mod particle_count_tests {
 id = "particle_frame"
 name = "Particle Frame"
 version = "1.0.0"
-api = "0.1"
+api = "0.2"
 [material]
 file = "material.wgsl"
 [[particle_lights]]

@@ -152,7 +152,7 @@ impl Game<'_> {
         None
     }
 
-    fn pick_root_vehicle(&self, id: u32) -> u32 {
+    pub(super) fn pick_root_vehicle(&self, id: u32) -> u32 {
         root_with_parents(id, &|id| self.pick_vehicle_parent(id))
     }
 
@@ -261,12 +261,32 @@ impl Game<'_> {
     pub(super) fn falling_block_hit(&self, reach: f64) -> Option<(&super::FallingBlock, f64)> {
         let (eye, direction) = self.aim()?;
         let in_chain = self.camera_chain();
+        // Only `entity_size` resizes the client's copy. Without a listener, don't
+        // look each of them up: several picks a frame visit every falling block.
+        let resized = mod_api::__private::listened(mod_api::HookId::EntitySize);
+        // Every pick visits every falling block, several times a frame: one whose position is
+        // out of the ray's reach is passed over before its box is made, and the camera's
+        // vehicle chain is walked only for a block the ray meets. A mod's size listener is
+        // asked about each block, as it was, and a block it resized can reach further.
+        let far = |at: Vec3| {
+            (at.x - eye[0]).abs() > reach + 2.0
+                || (at.y - eye[1]).abs() > reach + 2.0
+                || (at.z - eye[2]).abs() > reach + 2.0
+        };
         self.falling
             .iter()
-            .filter(|f| f.id != 0 && !in_chain(f.id))
+            .filter(|f| f.id != 0 && (resized || f.size_answer.is_some() || !far(f.position)))
             .filter_map(|f| {
-                let distance = ray_box(eye, direction, reach, self.client_falling_block_bounds(f))?;
-                (distance < reach).then_some((f, distance))
+                let bounds = if resized {
+                    if in_chain(f.id) {
+                        return None;
+                    }
+                    self.client_falling_block_bounds(f)
+                } else {
+                    f.bounds()
+                };
+                let distance = ray_box(eye, direction, reach, bounds)?;
+                (distance < reach && (resized || !in_chain(f.id))).then_some((&**f, distance))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
@@ -463,9 +483,7 @@ impl Game<'_> {
         {
             // LeashFenceKnotEntity.getPickResult: Items.LEAD.
             "minecraft:lead".to_owned()
-        } else if self.dragon.get(id).is_some()
-            || self.level_dragon_part(id).is_some()
-        {
+        } else if self.dragon.get(id).is_some() || self.level_dragon_part(id).is_some() {
             // EnderDragon extends Mob; EnderDragonPart.getPickResult delegates to parentMob.
             return self
                 .items()

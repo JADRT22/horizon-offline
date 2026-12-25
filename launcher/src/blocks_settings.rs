@@ -927,16 +927,13 @@ impl Launcher {
                     };
                     let (tx, uuid) = (this.tx.clone(), uuid.clone());
                     std::thread::spawn(move || {
-                        let mut accounts = Accounts::load();
                         let _ = tx.send(Msg::AccountProgress(
                             uuid.clone(),
                             generation,
                             account::session::Phase::SigningOut,
                         ));
-                        let result = accounts
-                            .remove(account::store(), &uuid)
-                            .and_then(|()| accounts.save())
-                            .map(|()| accounts.has_owner(account::store()));
+                        let result = Accounts::sign_out(account::store(), &uuid)
+                            .map(|accounts| accounts.has_owner(account::store()));
                         let _ = tx.send(Msg::AccountRemoved(uuid, generation, result));
                     });
                     cx.notify();
@@ -1019,7 +1016,9 @@ impl Launcher {
             Some(SignInState::Done(Ok(a))) => {
                 div().child(trf("Signed in as {name}.", &[("name", &a.name)]))
             }
-            Some(SignInState::Done(Err(e))) => div().text_color(t.danger).child(e.clone()),
+            Some(SignInState::Done(Err(e))) => div()
+                .text_color(t.danger)
+                .child(self.sign_in_error(e)),
             None if self.accounts.accounts.is_empty() => div().child(tr(
                 "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.",
             )),
@@ -1102,6 +1101,15 @@ impl Launcher {
                 button("sign-in-cancel-working", "Cancel", Kind::Ghost, &t)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.cancel_sign_in();
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            )
+        } else if self.sign_in_needs_restart() {
+            Some(
+                button("sign-in-restart", "Restart now", Kind::Secondary, &t)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.restart_for_sign_in(cx);
                         cx.notify();
                     }))
                     .into_any_element(),

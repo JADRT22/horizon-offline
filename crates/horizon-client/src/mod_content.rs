@@ -1436,6 +1436,7 @@ impl Plan<'_> {
 }
 
 mod block_rules;
+mod data_repair;
 /// Content entity rows preserve template numbers and carry sound selections.
 mod entity_sounds;
 mod light_rows;
@@ -1756,6 +1757,16 @@ impl<'a> Plan<'a> {
                 ] {
                     for (kind, spec) in specs {
                         context_shapes.insert(format!("{channel}_{}", kind.name()), resolve(spec)?);
+                    }
+                }
+                // A shulker box's outline follows its lid, but one the mod gives stays as given.
+                if let (Some(_), Some(shapes)) = (&decl.shapes, &shapes)
+                    && decl.template.ends_with("shulker_box")
+                {
+                    for kind in ["item", "player", "living", "other"] {
+                        context_shapes
+                            .entry(format!("outline_{kind}"))
+                            .or_insert_with(|| shapes.clone());
                     }
                 }
                 if let Some(spec) = &decl.interaction_shapes {
@@ -2365,6 +2376,9 @@ impl<'a> Plan<'a> {
                     let id = b.rename.id(default).ok_or("a default outside its block")?;
                     defaults.set(&b.decl.id, J::Num(id.into()));
                 }
+                let template = |b: &NewBlock| (b.decl.id.clone(), J::Str(b.decl.template.clone()));
+                let templates = self.blocks.iter().map(template).collect();
+                doc.set("templates", J::Obj(templates));
             }
             "gameplay-facts.json" => states(doc, "states", false, true)?,
             "creative-inventory.json" => self.creative_tabs(doc)?,
@@ -2827,7 +2841,7 @@ impl<'a> Plan<'a> {
     /// The creative inventory (`creative-inventory.json`): each mod tab after
     /// vanilla's, ten to a page (the top row's first
     /// five columns, then the bottom row's), with only the items the game has;
-    /// the mods' new items join the search tab under their English names.
+    /// keep the new items in registry order for the search fallback.
     fn creative_tabs(&self, doc: &mut J) -> Result<()> {
         let Some(J::Arr(tabs)) = doc.at("tabs") else {
             return Err("no tabs".into());
@@ -2842,9 +2856,6 @@ impl<'a> Plan<'a> {
         };
         // Blocks' items are among `items` already.
         let new: Vec<&str> = self.items.iter().map(|i| i.rename.to.as_str()).collect();
-        let search = tabs
-            .iter()
-            .position(|t| matches!(t.get("type"), Some(J::Str(k)) if k == "SEARCH"));
         let known = |id: &str| new.contains(&id) || self.vanilla_items.contains(id);
         for (i, tab) in self.tabs.iter().enumerate() {
             let slot = i % 10;
@@ -2869,7 +2880,7 @@ impl<'a> Plan<'a> {
             row.set("items", J::Arr(items));
             tabs.push(row);
         }
-        if let Some(search) = search {
+        if !new.is_empty() {
             let name = |id: &str| {
                 let (ns, path) = id.split_once(':').unwrap_or(("", id));
                 ["item", "block"]
@@ -2878,22 +2889,16 @@ impl<'a> Plan<'a> {
                     .cloned()
                     .unwrap_or_else(|| path.to_owned())
             };
-            let tab = &mut tabs[search];
-            for (key, add) in [
-                ("items", new.iter().map(|id| stack(id)).collect::<Vec<_>>()),
-                (
-                    "lines",
-                    new.iter()
-                        .map(|id| J::Arr(vec![J::Str(name(id))]))
+            // Keep these separate from vanilla's permission-indexed Search export.
+            // Only the built tabs tell us which items still need a bare stack.
+            doc.set(
+                "mod_items",
+                J::Arr(
+                    new.into_iter()
+                        .map(|id| J::Arr(vec![J::Str(id.to_owned()), J::Str(name(id))]))
                         .collect(),
                 ),
-                // shortcut: a mod item's tags aren't searched by (#tag) yet.
-                ("tags", new.iter().map(|_| J::Arr(Vec::new())).collect()),
-            ] {
-                if let Some(J::Arr(list)) = tab.get_mut(key) {
-                    list.extend(add);
-                }
-            }
+            );
         }
         Ok(())
     }
@@ -3712,6 +3717,7 @@ impl Overlay<'_> {
         if fs::symlink_metadata(&path).is_ok() {
             fs::remove_file(&path)?;
         }
+        // Synced once the whole root is built (`root_check::publish`).
         fs::write(path, bytes)?;
         self.written
             .lock()
@@ -3758,16 +3764,27 @@ fn link_file(
     if !symlink && hard_link(target, at).is_ok() {
         return Ok(());
     }
-    fs::copy(target, at).map(|_| ())
+    // The root's own bytes, not the base's: they too reach the disk before the root counts.
+    // Flushed through the writing handle, before a read-only file's permissions are copied.
+    let mut from = fs::File::open(target)?;
+    // Never through an existing name, which may be a link to the base's own file.
+    let mut copy = fs::File::create_new(at)?;
+    std::io::copy(&mut from, &mut copy)?;
+    copy.sync_all()?;
+    copy.set_permissions(from.metadata()?.permissions())
 }
 
+mod root_check;
 mod root_lifetime;
+pub use root_check::discard_if_named;
 use root_lifetime::prune_roots;
 
 pub use root_lifetime::{RootHold, retain_root};
 mod load_conditions;
+mod old_names;
 use load_conditions::{TagLayers, TagMerge, merge_tag, tag_list};
-pub use load_conditions::{build_with_conditions, resource_root_with_conditions};
+pub use load_conditions::{VANILLA_ENTRIES, build_with_conditions, resource_root_with_conditions};
+pub use old_names::with_new_names;
 
 /// The block and item ids and tags a content root has, for tag entries.
 struct Known {
@@ -4112,14 +4129,25 @@ pub fn resolved_resources(
         for layer in &group.layers {
             for name in layer.data.list("data/") {
                 if !name.starts_with(&declarations) {
+                    // The mods' files of a tag become one.
+                    let owner = match changes.get(&name).and_then(Resource::owner) {
+                        Some(others) if name.contains("/tags/") && others != &*owner => {
+                            format!("{others}, {owner}").into()
+                        }
+                        _ => owner.clone(),
+                    };
                     changes.insert(
                         name.clone(),
-                        Resource::file(layer.data.source().clone(), name).owned_by(owner.clone()),
+                        Resource::file(layer.data.source().clone(), name).owned_by(owner),
                     );
                 }
             }
         }
     }
+    horizon_mod_package::skipped_data::clear();
+    data_repair::drop_invalid(&mut changes);
+    old_names::update(&mut changes);
+    data_repair::drop_refused(&mut changes);
     let mut assets_base = base_source.clone();
     if prepared != base {
         // Held before the first read: a prune in another game can't retire it meanwhile.
@@ -4133,6 +4161,10 @@ pub fn resolved_resources(
             }
             let resource = Resource::file(generated_source.clone(), name.clone());
             if name.starts_with("data/") {
+                let resource = match changes.get(&name).and_then(Resource::owner) {
+                    Some(owner) => resource.owned_by(owner.into()),
+                    None => resource,
+                };
                 changes.insert(name, resource);
             } else if name.starts_with("assets/") {
                 generated_assets.insert(name, resource);

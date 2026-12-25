@@ -443,6 +443,31 @@ pub trait PlayersClientHost {
     #[access(WorldOnly)]
     fn set_local_player_on_ground(&mut self, on_ground: bool);
     /// Side: client.
+    /// For a client mod: moves the local player's feet to `position` on this client only, at
+    /// once and without interpolating from where it was (for predicting a server teleport: show
+    /// the landing at once, and the server's own teleport corrects it if it differs). Velocity,
+    /// fall distance and look are left as they are. It gives no more than any client can
+    /// already send: the server stays the one that decides where the player is. Sends nothing
+    /// itself: the client's next tick reports the position to the server as it does any move (a
+    /// move that small is still reported; while the view is another entity's the report waits
+    /// for it to return), the server decides whether it accepts it, and a teleport it answers
+    /// with applies as usual. This puts the player ahead of the server, so a mod using it is a
+    /// cheat on servers that forbid it. Until the client has sent that report, a relative
+    /// teleport counts from where the player was before the move, not from the moved position
+    /// (vanilla counts from the client's own position). One that arrives after the report was
+    /// sent counts from the moved position, even if the server sent it before the report
+    /// reached it, as with any move still in flight. If a mod had already cancelled the reports
+    /// of earlier movement, the place before the move is not the one the server holds, and such
+    /// a teleport is off by that difference. When a client mod cancels this report in
+    /// `client_packet_send`, it is retried every tick until one is sent. True when the player
+    /// moved.
+    /// Refused with nothing changed (false) when there is no local player, when it is dead,
+    /// sleeping or riding, when a component is not finite, when the position is outside the
+    /// range the server accepts (x and z within 3.0E7, y within 2.0E7), more than 128 blocks
+    /// from where the player is, or in a chunk the client has not loaded.
+    #[access(WorldOnly)]
+    fn set_local_player_position(&mut self, position: [f64; 3]) -> bool;
+    /// Side: client.
     /// For a client mod: sets the local player's raw glide flag
     /// (`LivingEntity.startFallFlying`), typically from `player_tick_pre` so the tick's own
     /// glide detection sends `START_FALL_FLYING` as a jump-started glide does. Does not run
@@ -452,17 +477,24 @@ pub trait PlayersClientHost {
     #[access(WorldOnly)]
     fn start_local_player_gliding(&mut self) -> bool;
     /// Side: client.
-    /// The local player's chest armor stack (armor slot 1, container slot 501), `None` when
+    /// The local player's chest armor stack (armor slot 1, container slot 561), `None` when
     /// there is no logged-in client world or the chest armor slot is empty.
     #[access(ClientSetup)]
     fn local_chest_armor(&self) -> Option<ItemStack>;
     /// Side: client.
-    /// Swap the local player's chest armor (container slot 501) with an inventory slot
+    /// The local player's stack in `slot` (`LivingEntity.getItemBySlot`): the selected hotbar
+    /// stack, the off hand or a worn armor piece. `None` when the slot is empty, for `Body` and
+    /// `Saddle`, which a player has not, and outside a logged-in client world. This is the
+    /// client's own copy, and it sends nothing.
+    #[access(ClientSetup)]
+    fn local_equipment(&self, slot: EquipmentSlot) -> Option<ItemStack>;
+    /// Side: client.
+    /// Swap the local player's chest armor (container slot 561) with an inventory slot
     /// `slot` (0..36) using pickup clicks, as a player dragging the chest armor would. True
     /// when the swap was made (the chest armor stack changed); false, with nothing changed,
     /// outside a logged-in client world, for a slot past the 36, for a spectator, while the
     /// hand holds a stack, or when the creative screen or a non-inventory container (chest,
-    /// furnace, crafting table, etc.) is open — chest armor slot 501 is clickable only while
+    /// furnace, crafting table, etc.) is open — chest armor slot 561 is clickable only while
     /// the player's own inventory menu is active. Horizon's default mode (integrated
     /// singleplayer and multiplayer) runs over `remote`, so each click goes out as a
     /// `ContainerClick`; otherwise the click is applied locally and nothing is sent. Returns
@@ -598,7 +630,7 @@ pub trait PlayersClientHost {
     /// restored). The swaps are not atomic: if a click fails or another mod
     /// cancels it through `client_packet_send`, some slots may already have
     /// changed. Works with chests, furnaces and crafting tables when both slots
-    /// map into the open menu (slot 501 is not required).
+    /// map into the open menu (slot 561 is not required).
     #[access(WorldOnly)]
     fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }
@@ -909,7 +941,9 @@ pub trait PlayersBackend {
     /// chest, 39 head, 40 the off hand, 41 body and 42 saddle
     /// (`Inventory.EQUIPMENT_SLOT_MAPPING`), lowest first. The numbers
     /// `player_set_inventory_slot` takes, and for 0 to 35 the `Slot` of a saved player's
-    /// `Inventory` list. None for a player that is not online (stale handle) and on a client.
+    /// `Inventory` list. A stack that does not convert for mods (an item the world lacks) is left
+    /// out, and its slot refuses a stack as `Unreadable`. None for a player that is not online
+    /// (stale handle) and on a client.
     #[access(WorldOnly)]
     fn player_inventory_slots(&self, player: PlayerRef) -> Option<Vec<(u32, ItemStack)>>;
     /// Side: server.
@@ -2310,8 +2344,9 @@ pub trait PlayersBackendMut {
     /// equipment changes follow for 36 to 42. The client is sent the slot with the tick's
     /// inventory sync (`ContainerSetSlot`), as vanilla's `broadcastChanges`. Each refusal
     /// writes nothing and is named by `PlayerDataRefusal`: `Stale` (no online player behind
-    /// the handle), `Client`, `Dead`, `SlotOutOfRange` (a slot past 42, never a panic) and
-    /// `Stack` (an item the world lacks, a count or damage the item does not allow).
+    /// the handle), `Client`, `Dead`, `SlotOutOfRange` (a slot past 42, never a panic),
+    /// `Stack` (an item the world lacks, a count or damage the item does not allow) and
+    /// `Unreadable` (`stack` would replace one `player_inventory_slots` leaves out).
     /// An open transaction journals this write; an abort restores the previous value.
     /// Equipment effects wait for the outermost commit.
     #[access(WorldOnly)]

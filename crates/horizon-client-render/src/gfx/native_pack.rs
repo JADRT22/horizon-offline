@@ -100,6 +100,8 @@ pub struct NativePack {
     pub jitter: bool,
     /// With kept resources, what lets a rebuild keep them (`carry`).
     kept: Option<super::native_post::kept::Signature>,
+    /// Whether its solid terrain takes the depth pre-pass, where it has one.
+    pub prepass: super::prepass_tune::PrepassTune,
 }
 
 /// What the game reads of the running pack's manifest beside its executor
@@ -879,6 +881,7 @@ impl NativePack {
             shadow,
             displacement,
             timing: None,
+            prepass: Default::default(),
         };
         Ok((pack, labels))
     }
@@ -1011,8 +1014,12 @@ impl NativePack {
             display,
             window,
             scene,
+            motion,
+            taa,
         } = post;
+        self.post.set_motion(motion);
         let scene = scene.and_then(|(scene, camera)| scene.traced(camera));
+        self.post.set_taa(taa);
         self.post.run_chain(
             device,
             encoder,
@@ -1031,6 +1038,11 @@ impl NativePack {
         );
     }
 
+    /// After `run_post`, where TAA resolves its picture: the views it reads and writes onto.
+    pub fn taa_source(&self) -> Option<(wgpu::TextureView, wgpu::TextureView)> {
+        self.post.taa_source()
+    }
+
     /// The post stage's output after `run_post`: its tonemap onto the screen.
     pub fn run_output(&mut self, output: WorldOutput<'_>) {
         let WorldOutput {
@@ -1047,6 +1059,8 @@ impl NativePack {
     /// from the pack's install on (`replace_executor`).
     pub fn capabilities(&self) -> Capabilities {
         let engine_resolve = !self.post.chain() && !self.frame.linear;
+        // `[frame] antialiasing = "engine"`: TAA resolves the chain's picture instead of the world.
+        let chain_resolve = self.post.resolves_chain();
         Capabilities {
             shadow: self.shadow.is_some(),
             entity_shadow: self.shadow.as_ref().is_some_and(|s| s.entities),
@@ -1069,9 +1083,11 @@ impl NativePack {
             ray_looks: self.traces_looks(),
             looks: self.looks,
             engine_resolve,
-            engine_upscale: engine_resolve && self.post.upscalable(),
+            engine_upscale: engine_resolve && self.post.upscalable() || chain_resolve,
             // Where the renderer resolves the world, its TAA jitters it already.
             jitter: self.jitter && !engine_resolve,
+            motion: self.post.reads_motion(),
+            chain_resolve,
         }
     }
 

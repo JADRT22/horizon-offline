@@ -292,6 +292,10 @@ How the game loads them, without touching vanilla's path:
   recipe, `oritech:assembler` before its port exists — is logged and skipped the same way; one
   whose namespace is vanilla's or an installed code mod's is refused whole, as that code was to
   register it.
+  Any other data file of a mod that the game can't use (a loot table, an advancement, a biome, a
+  damage type) is left out too. The log names each file with the reason, and so does the mod's
+  entry on the Mods page, except for worldgen files other than biomes. The same file in a world's
+  data pack stops the world from opening, as in vanilla.
 - Multiplayer works when the server and its players run the same content mods: a client whose
   mods add different blocks, items, effects, entity types or menus is refused when it joins.
 - Not in 0.2: worlds opened without a mod they used (vanilla turns unknown blocks into air; we
@@ -378,7 +382,7 @@ play. Enable packs in the game's Resource Packs screen; importing never changes 
 
 Paths must stay within staging, links are refused, and one import is limited to 65,536 resource files and
 512 MiB of resource bytes (including both override layers). Indexed downloads are limited to 512 MiB each.
-These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.4 prepared
+These checks use synthetic packs and temporary profiles; in-game rendering still needs Minecraft 26.4.1 prepared
 resources and has not been verified for this local batch.
 
 `check <jar> <out>` takes one mod jar on its own, as the launcher's mod browser installs it
@@ -493,7 +497,7 @@ with `"replace": true` is carried as it is: the game honours it as a data pack's
 A byte-order mark is dropped. For ATM10's 42 mods that is 6 files in 4 mods, and the 42 load as
 carried. No class file is copied. It upgrades from 1.21.1 to 26.3: vanilla-type recipes (ingredients), loot tables
 (`conditions` lists become one `condition`, `functions` become `modifier`, kinds move to `type`,
-`block_state_property` becomes `match_block`, tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
+`block_state_property` becomes `match_block`, a tag entry's `name` becomes `items`, tool matches on silk touch or shears become `minecraft:tool/can_silk_touch` and
 `minecraft:tool/can_shear`, and number providers written as a bare `{"min", "max"}` get
 `"type": "minecraft:uniform"`), and the `items/` definitions 1.21.4 introduced. 1.21.1 read such
 a bare range as uniform and 26.3 refuses it: 304 of ATM10's carried tables have them (rolls,
@@ -503,8 +507,9 @@ Blocks and items come from the NeoForge oracle when `<work>/oracle/facts.json` e
 every block the mod registers gets the vanilla template of the same vanilla class and states
 whose shapes, sounds, set type and wood type match best, with the mod's own hardness, blast
 resistance, light, tool need, friction, map colour and sounds as overrides. `--resources
-<prepared>` limits templates to blocks Horizon's tables have. `carry-report.json` lists, per
-block, what the template does not reproduce (other shapes, sounds no vanilla block has, a class
+<prepared>` limits templates to blocks Horizon's tables have. Where the block's outline or collision
+isn't the template's, it declares its own per state (`shapes`, `collision_shapes`). `carry-report.json` lists, per
+block, what the template does not reproduce (sounds no vanilla block has, a class
 of its own), and the blocks left out. When no vanilla block of the class has the block's states,
 the one sharing the most of its properties is the template and the block declares the rest
 (`state_properties`, with its defaults in `default_state`): an ore with a `lit` flag, a pillar with a
@@ -893,7 +898,7 @@ through the step-4 upgrader and compares only the mod's own ids and effects.
 
 ```
 python3 tools/neoforge_oracle.py export --jars <mods> --deps <their libraries> --out <work>/oracle/facts.json
-cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.4
+cargo run -p horizon-port-pack-cli -- carry <work> --resources .local/horizon-client/26.4.1
 python3 tools/mod_port_harness.py --work <work>      # or --jars/--deps to export first
 ```
 

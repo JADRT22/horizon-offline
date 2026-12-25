@@ -124,7 +124,7 @@ impl Game<'_> {
         self.save_random_sequences();
         self.save_fight();
         self.save_wandering_trader();
-        self.save_portal_arrivals();
+        self.save_portal_arrivals(wait);
         if !self.keep_owner_files {
             self.save_stats();
             self.save_advancements();
@@ -294,6 +294,7 @@ impl Game<'_> {
         // between cannot make an older player file look authoritative without an alert.
         use horizon_client::spans::startup;
         let mut limbo_error = None;
+        let arrivals = self.regions.tasks.arrivals.begin_save();
         if let Err(error) = startup::quiet_time("save.level", || {
             self.save_level_pass_inner(wait, wait, false, false, terminal_shutdown)
         }) {
@@ -324,6 +325,8 @@ impl Game<'_> {
         } else {
             None
         };
+        // A chunk whose stored entities do not read holds up nobody who landed elsewhere.
+        self.arrivals_saved_here(arrivals, region_round.unwrap_or(0));
         startup::quiet_time("save.metadata", || self.save_game_metadata(wait))?;
         // A limbo-read failure fails this save below, after metadata and
         // players, so it must not fire the deferred "saved" notification.
@@ -341,18 +344,33 @@ impl Game<'_> {
                 }
                 (players, _) => players?,
             };
+            let mut region_flush = Ok(());
             if let Some(round) = region_round {
                 startup::quiet_time("save.region_wait", || self.wait_for_region_saves(round));
+                for save in self.level_saves() {
+                    // Drain every level even after an error, keeping the first failure.
+                    region_flush = region_flush.and(save.flush());
+                }
+                // An entity may have landed in a region between that region's save and the file above.
+                self.finish_arrivals_save();
+                self.save_portal_arrivals(true);
             }
             if players_finished {
                 let pending = std::mem::take(&mut self.pending_provenance_saves);
                 self.publish_provenance_census(horizon_core::provenance::Pass::Save, &pending);
+            }
+            if let Err(error) = region_flush {
+                if let Some(partial) = limbo_error {
+                    log::error!("the save also failed in part: {partial}");
+                }
+                return Err(error);
             }
             self.save.check_storage()?;
             self.check_player_saves()?;
             if let Some(error) = limbo_error {
                 return Err(error);
             }
+            self.check_portal_arrivals_saved()?;
             self.notify_game_saved(true);
             if players_finished
                 && let Some(sink) = self.lan.as_ref().and_then(|host| host.hub.provenance())

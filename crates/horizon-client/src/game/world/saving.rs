@@ -231,16 +231,11 @@ impl Game<'_> {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
-        let Some(sink) = host.hub.provenance() else {
-            return;
-        };
         for (place, held) in census {
-            sink.census(&horizon_core::provenance::Census {
-                tick: host.hub.ticks,
-                pass,
-                place: *place,
-                held,
-            });
+            let Some(ledger) = host.hub.provenance_host() else {
+                return;
+            };
+            ledger.census(host.hub.ticks, pass, *place, held);
         }
     }
 }
@@ -250,9 +245,23 @@ impl Game<'_> {
     /// mods' in Horizon's own `mod_chunk_tickets.dat`. Either that fails to write leaves its file
     /// as it was and is a `TicketSaveError`: the caller saves the rest first.
     pub(super) fn save_chunk_tickets(&self) -> Result<()> {
+        // A portal's ticket is held by the region that owns its ground; one the server has for that ground too
+        // waits for the region to take it.
+        let mut portal = self.tickets.portal_tickets().to_vec();
+        for slot in self
+            .regions
+            .resident
+            .get(&self.dim)
+            .iter()
+            .flat_map(|s| &s.games)
+        {
+            for ticket in slot.portal_tickets().iter().cloned() {
+                horizon_client::ticket_levels::carry_timed(&mut portal, ticket);
+            }
+        }
         let commanded = self
             .save
-            .save_chunk_tickets(self.streaming.commanded(), self.tickets.portal_tickets());
+            .save_chunk_tickets(self.streaming.commanded(), &portal);
         let mods = self
             .save
             .save_mod_tickets(self.streaming.mod_tickets(), |slot| {
@@ -490,8 +499,12 @@ impl Game<'_> {
                     let started = Instant::now();
                     for _ in 0..SNAPSHOTS_PER_FRAME {
                         let Some(&key) = keys.front() else { break };
-                        let chunks = self.entity_chunks(&HashSet::from([key]), false);
-                        self.save.save_entities_later(chunks)?;
+                        if self.world.chunks.get(&key).is_some_and(|c| {
+                            c.entity_read != horizon_client::chunk::EntityRead::Unreadable
+                        }) {
+                            let chunks = self.entity_chunks(&HashSet::from([key]), false);
+                            self.save.save_entities_later(chunks)?;
+                        }
                         keys.pop_front();
                         if started.elapsed() >= SNAPSHOT_BUDGET {
                             break;
@@ -502,6 +515,11 @@ impl Game<'_> {
                         self.save_raids();
                         self.save.save_attachments(&self.world.attachments)?;
                         let tickets = self.save_chunk_tickets();
+                        // Nothing ticks during this save. It writes the level in place alone.
+                        if self.levels.parked.is_empty() {
+                            let save = self.regions.tasks.arrivals.begin_save();
+                            self.arrivals_saved_here(save, 0);
+                        }
                         self.save_game_metadata(false)?;
                         tickets?;
                         save.stage = Stage::Writes;
@@ -518,6 +536,11 @@ impl Game<'_> {
                     self.restore_failed_chunks();
                     self.save.ensure_durable()?;
                     self.check_player_saves()?;
+                    if self.finish_arrivals_save() {
+                        self.save_portal_arrivals(false);
+                        return Ok(false);
+                    }
+                    self.check_portal_arrivals_saved()?;
                     self.message = Some(("Saved the game".into(), Instant::now()));
                     Ok(true)
                 }
@@ -851,6 +874,7 @@ impl Game<'_> {
         }
         self.sync_dirty_tick_chunks();
         self.restore_failed_chunks();
+        self.save_moved_items(|_, _, _| true);
         let owed = if drain {
             self.mark_owed_light()
         } else {
@@ -901,6 +925,9 @@ impl Game<'_> {
         }
         if !region {
             self.save_raids();
+        }
+        if terminal_shutdown && !region {
+            self.save.write_refused(durable)?;
         }
         if durable || census.is_some() {
             if !self.region_write_allowed() {

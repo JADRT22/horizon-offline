@@ -75,6 +75,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 
 try:
     from . import parity_differences
@@ -83,6 +84,7 @@ try:
     from . import fast_bins
     from . import file_lock
     from . import process_tree
+    from .parity_harness_settings import harness_settings
 except ImportError:
     import parity_differences
     import parity_reach
@@ -90,6 +92,7 @@ except ImportError:
     import fast_bins
     import file_lock
     import process_tree
+    from parity_harness_settings import harness_settings
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / ".local"
@@ -115,19 +118,6 @@ MACHINE_JOBS = int(os.environ.get("PARITY_MACHINE_JOBS") or max(1, (os.cpu_count
 HOST = socket.gethostname().split(".")[0]
 DEFAULT_MEMORY = 3 << 30  # assumed peak for a harness that never ran here
 FAILURE_TAILS, FAILURE_TAIL_LINES = 10, 30  # the summary prints the end of the first failures' logs
-
-
-def harness_settings(path):
-    """PARITY_SHARDS, PARITY_RUST_SCOPE, PARITY_MANUAL and PARITY_TIER, read from a harness's source without running it."""
-    import ast
-    text = Path(path).read_text(encoding="utf-8")
-    settings = {}
-    if "PARITY_" in text:
-        for node in ast.parse(text).body:
-            if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
-                    and node.targets[0].id in ("PARITY_SHARDS", "PARITY_RUST_SCOPE", "PARITY_MANUAL", "PARITY_TIER"):
-                settings[node.targets[0].id] = ast.literal_eval(node.value)
-    return settings
 
 
 SHARDS = {}  # "datafix#2" -> "2/8": the share of a sharded harness each entry runs (PARITY_SHARD)
@@ -967,11 +957,17 @@ def prebuild(artifacts, jobs, tests=()):
     environment["CARGO_BUILD_JOBS"] = str(max(1, math.ceil(jobs / len(lanes))))
     role = os.environ.get("HORIZON_COMPILE_LOCK_ROLE") or "pr"
     timings = PrebuildTimings(environment) if os.environ.get(PREBUILD_TIMINGS) == "1" else None
+    expired, stopping = threading.Event(), threading.Event()
+
+    def pause(seconds):
+        """The turn's sleep, which the lanes wait with too: a stopped prebuild waits for no turn."""
+        if stopping.wait(seconds):
+            sys.exit(1)
+
     try:
-        with compile_lock.Turn(role) as turn:
+        with compile_lock.Turn(role, sleep=pause) as turn:
             limit = PREBUILD_LIMIT.get(role)
             deadline = time.monotonic() + limit if limit else None
-            expired, stopping = threading.Event(), threading.Event()
             # One lane's bookkeeping at a time; `running` holds the lanes' Cargo runs, for the main thread to stop.
             lock, running, errors, failures = threading.RLock(), set(), {}, []
             load, stats = machine_load(), sccache_stats(environment)
@@ -1065,22 +1061,26 @@ def prebuild(artifacts, jobs, tests=()):
                             # A rerun's call keeps no report: one the failed attempt wrote isn't the call's.
                             timings.after_call(number, len(commands), summary, lines, dated, keep=not retried)
 
-            def run_beside(lane):
+            def run_beside(lane, delay):
                 try:
                     # Cargo names its timing report after the millisecond it starts in.
-                    if not stopping.wait(1):
+                    if not stopping.wait(delay):
                         run_lane(lane)
                 except BaseException as failure:  # raised again in the main thread
                     failures.append(failure)
 
-            # The first lane runs here, so a signal's exception reaches the runs it stops; it then stops the others.
-            threads = [threading.Thread(target=run_beside, args=(lane,), daemon=True) for lane in lanes[1:]]
+            # Python runs signal handlers in the main thread only, and neither a signal that another thread receives
+            # nor one that comes just before a wait ends that wait. So the main thread runs no lane, whose reads and
+            # waits have no limit; it waits in short steps, and a signal's exception then stops every run.
+            threads = [threading.Thread(target=run_beside, args=(lane, min(1, number)), daemon=True)
+                       for number, lane in enumerate(lanes)]
             try:
                 for thread in threads:
                     thread.start()
-                run_lane(lanes[0])
-                for thread in threads:
-                    thread.join()
+                while any(thread.is_alive() for thread in threads):
+                    if failures:
+                        raise failures[0]
+                    time.sleep(0.05)
             except BaseException:
                 with compile_lock.Hurry():
                     with lock:
@@ -1089,8 +1089,8 @@ def prebuild(artifacts, jobs, tests=()):
                     for process in others:
                         compile_lock.stop_group(process)
                     for thread in threads:
-                        if thread.ident:
-                            thread.join()
+                        while thread.is_alive():
+                            thread.join(0.2)
                 raise
             if failures:
                 raise failures[0]
@@ -2197,6 +2197,16 @@ def manifest_lines(text):
     return lines
 
 
+def manifest_targets(text):
+    """Explicit Cargo target settings keyed by kind and name, with one library per manifest."""
+    manifest = tomllib.loads(text)
+    targets = {("lib", None): manifest["lib"]} if "lib" in manifest else {}
+    for kind in ("bin", "example", "test", "bench"):
+        for target in manifest.get(kind, []):
+            targets[kind, target["name"]] = target
+    return targets
+
+
 def lock_packages(text):
     """Cargo.lock's packages from a registry or git (with their versions and checksums); workspace crates' entries
     only list what their manifests say."""
@@ -2205,18 +2215,45 @@ def lock_packages(text):
 
 def workspace_only_manifests(changed, base):
     """The changed Cargo.lock and Cargo.toml files whose changes only add, remove or move workspace crates (a crate
-    split): no external package, version, feature, or build setting changed across them. Their crates' code counts
-    through its own sources, so these files don't make every harness linking the crates rerun."""
+    split): no external package, version, feature, existing target, or build setting changed across them. Their
+    crates' code counts through its own sources, so these files don't make every harness linking the crates rerun."""
     manifests = sorted(path for path in changed if path == "Cargo.lock" or path.endswith("Cargo.toml"))
     if not manifests or base is None:
         return set()
     if "Cargo.lock" in manifests and \
             lock_packages(git_show(base, "Cargo.lock")) != lock_packages((ROOT / "Cargo.lock").read_text(encoding="utf-8")):
         return set()
-    tomls = [path for path in manifests if path != "Cargo.lock"]
-    before = set().union(*(manifest_lines(git_show(base, path)) for path in tomls)) if tomls else set()
-    after = set().union(*(manifest_lines((ROOT / path).read_text(encoding="utf-8") if (ROOT / path).exists() else None)
-                          for path in tomls)) if tomls else set()
+    before, after = set(), set()
+    added_targets, removed_targets = [], []
+    new_crate_targets, deleted_crate_targets = [], []
+    for path in manifests:
+        if path == "Cargo.lock":
+            continue
+        old = git_show(base, path)
+        manifest = ROOT / path
+        new = manifest.read_text(encoding="utf-8") if manifest.exists() else None
+        try:
+            old_targets, new_targets = manifest_targets(old or ""), manifest_targets(new or "")
+        except (tomllib.TOMLDecodeError, KeyError, TypeError):
+            return set()  # cannot establish that the target definitions are unchanged
+        if old is None:
+            new_crate_targets.extend(new_targets.items())
+        elif new is None:
+            deleted_crate_targets.extend(old_targets.items())
+        else:
+            if any(old_targets[key] != new_targets[key] for key in old_targets.keys() & new_targets.keys()):
+                return set()
+            added_targets.extend((key, new_targets[key]) for key in new_targets.keys() - old_targets.keys())
+            removed_targets.extend((key, old_targets[key]) for key in old_targets.keys() - new_targets.keys())
+        before.update(manifest_lines(old))
+        after.update(manifest_lines(new))
+    # A split can move an unchanged target into a new crate or out of a deleted one.
+    # Match each definition once so unrelated additions or removals still select affected harnesses.
+    for changes, split_targets in ((removed_targets, new_crate_targets), (added_targets, deleted_crate_targets)):
+        for target in changes:
+            if target not in split_targets:
+                return set()
+            split_targets.remove(target)
     # Workspace crates' features that a changed line defines or turns on: they change what compiles of that crate's
     # sources, which is fine only where every source naming them changed too (a split: the crate's files are new).
     gated = set()
@@ -2645,10 +2682,11 @@ def main():
     elif args.changed or args.changed_files:
         if args.changed_files:
             try:
-                text = Path(args.changed_files).read_text(encoding="utf-8")
+                text = Path(args.changed_files).read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as error:
                 parser.error(f"cannot read changed-files path {args.changed_files}: {error}")
-            changed, since = set(text.split("\n")) - {""}, ""
+            changed = {path.replace(os.sep, "/") for path in text.split("\n") if path}
+            since = ""
         else:
             changed, since = changed_files(args.changed), f" since the merge base with {args.changed}"
         if changed is None:

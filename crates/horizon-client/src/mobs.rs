@@ -90,6 +90,7 @@ pub mod phantom;
 pub mod piglin;
 pub mod player_selection;
 pub use level_players::PlayerKey;
+pub mod held;
 pub mod polar_bear;
 pub mod rabbit;
 pub mod raider;
@@ -101,6 +102,7 @@ pub mod seen_grid;
 pub mod sheep_dye;
 pub mod shulker;
 pub mod skin;
+pub mod skin_batch;
 pub mod skin_layers;
 pub mod sniffer;
 pub mod spawn_rules;
@@ -413,7 +415,9 @@ impl MobTypes {
         Self::load_with_models(root, true, Some(document), Some(defaults), attributes)
     }
 
-    fn root_catalog(root: &Path) -> crate::Result<horizon_world::attributes::entity::Catalog> {
+    pub(crate) fn root_catalog(
+        root: &Path,
+    ) -> crate::Result<horizon_world::attributes::entity::Catalog> {
         let json = horizon_world::json_file::read(&root.join("attributes.json"))?;
         Ok(horizon_world::attributes::entity::Catalog::from_json(
             &json,
@@ -2329,6 +2333,8 @@ pub enum MobEvent {
         /// custom `minecraft:post_attack` enchantment effects when the hit lands.
         wielder: Option<u32>,
     },
+    /// A damage hook's write to something other than the hurt mob's own body, for the game.
+    HitWrite(Box<crate::health::HitWrite>),
     /// `ElderGuardian`'s curse (`MobEffectUtil.addEffectToPlayersAround` with
     /// the elder as source) on players within 50 blocks; a silent elder's
     /// shows the apparition without the curse sound.
@@ -2721,6 +2727,10 @@ pub enum MobEvent {
     CrackTurtleEgg {
         pos: [i32; 3],
     },
+    /// `BrittleIceBlock.stepOn` by a mob that may crack the ice.
+    StepBrittleIce {
+        pos: [i32; 3],
+    },
     /// `LivingEntity.startSleeping` / `stopSleeping`: the bed head at `pos`
     /// gets `occupied` (`setBlockAndUpdate`; the foot follows it).
     BedOccupied {
@@ -2781,6 +2791,11 @@ pub enum MobEvent {
         /// villager's harvest, a ravager's crop): it asks the mods nothing, and
         /// its loot's `LootContextParams.THIS_ENTITY` is this one, as `by`'s is.
         breaker: Option<u32>,
+    },
+    /// `LayeredCauldronBlock.entityInside`: a burning mob in the cauldron at
+    /// `pos` takes a level out of it.
+    LowerCauldron {
+        pos: [i32; 3],
     },
     /// `EndermanTakeBlockGoal`: the enderman `mob` picks up the block `state` at
     /// `pos` (it already holds it); the block turns to air unless a mod stops it
@@ -3404,8 +3419,14 @@ impl Mob {
             variant: m.extra.variant,
             size: m.extra.size,
             color: m.extra.color,
-            job: villager.then_some(m.extra.home).flatten(),
-            bed: villager.then_some(m.extra.bed).flatten(),
+            job: villager
+                .then_some(m.extra.home)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
+            bed: villager
+                .then_some(m.extra.bed)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
             yaw: m.yaw,
             velocity: m.velocity,
             known_speed: m.position.subtract(m.previous),
@@ -3427,8 +3448,12 @@ impl Mob {
                 || (m.species() == Species::Fox && fox::flag(m, fox::SLEEPING)),
             cold_strider: strider::suffocating(m),
             category: m.category(),
-            potential_job: villager_brain::potential_job_site(m),
-            meeting: villager.then_some(m.extra.meeting).flatten(),
+            potential_job: villager_brain::potential_job_site(m)
+                .filter(|&p| villager_brain::ticket_current(m, p)),
+            meeting: villager
+                .then_some(m.extra.meeting)
+                .flatten()
+                .filter(|&p| villager_brain::ticket_current(m, p)),
             profession: villager.then(|| m.extra.profession.index()).flatten(),
             custom_profession: villager::seen_profession_name(m, villager),
             secondary_variant: m.extra.variant2,
@@ -4050,6 +4075,9 @@ pub struct MobWorld<'a> {
     /// The slots of `others` that may stop a moving mob
     /// ([`Seen::may_block_mobs`]), when the caller keeps them; None: any.
     pub others_solid: Option<&'a [u32]>,
+    /// Extra non-mob solid entities (`Entity.canBeCollidedWith`), such as
+    /// collidable mod-declared general entities, as `(id, mount, bounds)`.
+    pub solid_entities: &'a [(u32, Option<u32>, Aabb)],
     pub daylight: bool,
     /// The `gameplay/monsters_burn` attribute: the overworld day timeline's
     /// step track, false in every other dimension.
@@ -4883,11 +4911,14 @@ impl Mob {
         // `LivingIncomingDamageEvent` may change or cancel it.
         let mut container = DamageContainer::new(amount);
         let victim = self.victim();
-        if level.incoming_canceled(
+        let canceled = level.incoming_canceled(
             crate::health::Hurting::Mob(self, &source),
             victim,
             &mut container,
-        ) {
+        );
+        // A hook that cancels the hit may still push or play a sound.
+        self.apply_hit_writes(level);
+        if canceled {
             // Ghast.hurtServer: true for a reflected fireball whatever
             // super.hurtServer did.
             return reflected;
@@ -4909,6 +4940,7 @@ impl Mob {
         } else {
             0.0
         };
+        self.apply_hit_writes(level);
         amount -= blocked;
         container.record_block(blocked);
         // #damages_helmet: falling anvils, blocks and stalactites.
@@ -5064,6 +5096,7 @@ impl Mob {
         if !absorbed {
             container.enter_pre(dealt);
             level.damage_pre(crate::health::Hurting::Mob(self, &source), &mut container);
+            self.apply_hit_writes(level);
             dealt = container.capture_inflicted();
         }
         let mut through = 0.0;
@@ -5208,6 +5241,7 @@ impl Mob {
         }
         // The last of `LivingEntity.hurtServer`: `LivingDamageEvent.Post`, health taken or not.
         level.damage_post(crate::health::Hurting::Mob(self, &source), &container);
+        self.apply_hit_writes(level);
         // Shulker.hurtServer: the low-health teleport roll after `super.hurtServer`.
         if success && self.species() == Species::Shulker {
             shulker::after_hurt(self);
