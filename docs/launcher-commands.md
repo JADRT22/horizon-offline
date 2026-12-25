@@ -240,6 +240,80 @@ Play as this account.
 
 MCP: `account_select`.
 
+## `horizon-launcher offline-account list`
+
+The offline accounts and which one plays.
+
+    horizon-launcher offline-account list
+
+MCP: `offline_account_list`.
+
+## `horizon-launcher offline-account add`
+
+Add an offline account (creates it; the name must follow Minecraft's rules).
+
+    horizon-launcher offline-account add <NAME>
+
+- `NAME`: The player name
+- `--model`: Skin model: classic or slim
+
+MCP: `offline_account_add`.
+
+## `horizon-launcher offline-account remove`
+
+Remove an offline account.
+
+    horizon-launcher offline-account remove <NAME>
+
+- `NAME`
+
+MCP: `offline_account_remove`.
+
+## `horizon-launcher offline-account select`
+
+Play as this offline account.
+
+    horizon-launcher offline-account select <NAME>
+
+- `NAME`
+
+MCP: `offline_account_select`.
+
+## `horizon-launcher offline-account skin`
+
+Use a PNG as this account's skin (64x64 or 64x32), copied into the launcher's data folder.
+
+    horizon-launcher offline-account skin <NAME> [PNG]
+
+- `NAME`: The offline account
+- `PNG`: The PNG file to use (a 64x64 or 64x32 skin)
+- `--clear`: Remove the custom skin
+
+MCP: `offline_account_skin`.
+
+## `horizon-launcher offline-account cape`
+
+Use a PNG as this account's cape (at most 64x32), copied into the launcher's data folder.
+
+    horizon-launcher offline-account cape <NAME> [PNG]
+
+- `NAME`: The offline account
+- `PNG`: The PNG file to use (a cape, at most 64x32)
+- `--clear`: Remove the custom cape
+
+MCP: `offline_account_cape`.
+
+## `horizon-launcher offline-account model`
+
+Change this account's skin model.
+
+    horizon-launcher offline-account model <NAME> <MODEL>
+
+- `NAME`: The offline account
+- `MODEL`: Skin model: classic or slim
+
+MCP: `offline_account_model`.
+
 ## `horizon-launcher settings`
 
 Show the launcher's settings, or set one (the Settings page): selected-version TAG (use this version for the selected Horizon instance), game-architecture auto|x64|arm64, minecraft-dir PATH, server-dir PATH ("default" resets a folder), install-new-versions on|off, prune-old-versions on|off (delete old versions after an install, keeping the ones instances use and the newest few), keep-versions N (how many of the newest to keep; "default" is 2), proxy http://host:port|socks5://host:port ("default" removes it), custom-cert-path PATH|default (a PEM or DER certificate; "default" removes it), while-playing stay|minimize|hide (what the window does while the game runs), language system|en|fr|ru|de|zh|es|uk|pl (the window's language; system follows the computer's), accent violet|blue|teal|green|amber|red|pink|#rrggbb|DEGREES (a named accent, any colour, or any hue), background PATH (a picture behind Home; "default" shows Horizon's landscape), cache-limit-gib N (managed cache limit in GiB: 10, 25 (default), 50, 100; 0 disables automatic cleanup).
