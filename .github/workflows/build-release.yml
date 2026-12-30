@@ -27,7 +27,19 @@ jobs:
         with:
           workspaces: launcher
       - name: Run tests
+        env:
+          HORIZON_WRITE_DOCS: '1'
         run: cd launcher && cargo test
+      - name: Commit regenerated docs
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- docs/launcher-commands.md; then
+            git add docs/launcher-commands.md
+            git commit -m "Regenerate docs/launcher-commands.md for 0.2.163"
+            git push origin HEAD:main
+          fi
       - name: Build release
         run: cd launcher && cargo build --release
       - name: Package binary
