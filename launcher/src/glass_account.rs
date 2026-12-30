@@ -313,7 +313,7 @@ impl Launcher {
             .border_color(if focused {
                 ui::color(horizon_theme::glass::ACCENT).opacity(0.7)
             } else {
-                white(ui::edge::REST)
+                white(0.10)
             })
             .flex()
             .items_center()
@@ -383,7 +383,7 @@ impl Launcher {
             .rounded(px(16.))
             .bg(white(0.045))
             .border_1()
-            .border_color(white(ui::edge::REST))
+            .border_color(white(0.10))
             .p(px(24.))
             .child(
                 div()
