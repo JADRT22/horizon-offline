@@ -73,15 +73,7 @@ pub(crate) fn command(
         horizon_launcher::offline_accounts::OfflineAccounts::load().selected().cloned()
     {
         cmd.arg("--name").arg(&acc.name);
-        let looks = horizon_launcher::offline_accounts::apply_looks(
-            &mut cmd,
-            &acc,
-            &horizon_launcher::offline_accounts::OfflineAccounts::looks_dir(),
-        );
-        found.notice = Some(match looks {
-            Some(warn) => format!("Playing offline as {}. {warn}", acc.name),
-            None => format!("Playing offline as {}.", acc.name),
-        });
+        found.notice = Some(format!("Playing offline as {}.", acc.name));
     } else {
         found.notice = Some(
             "Playing offline (no Microsoft account that owns Minecraft: Java Edition).".into(),
@@ -127,10 +119,7 @@ pub(crate) fn command(
     let launch = instance.launch.clone();
     // A pack's carried mods are read whole for its profile.
     let profile = move |cmd: &mut std::process::Command| {
-        match &pack {
-            Some(work) => horizon_launcher::modpacks::apply_profile(cmd, work)?,
-            None => instances::apply(cmd, &instance)?,
-        }
+        instances::apply(cmd, &instance)?;
         cmd.args(after);
         cmd.envs(vars.iter().map(|(k, v)| (k, v)));
         Ok(())

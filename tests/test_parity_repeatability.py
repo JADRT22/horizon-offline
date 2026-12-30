@@ -35,6 +35,18 @@ class FirstDifferenceTests(unittest.TestCase):
         self.assertEqual(found[2:], (1, 0))
         self.assertIsNone(repeatability.first_difference(dump([0, 1]), dump([0, 1])))
 
+    def test_structured_tick_or_dimension_compares_as_a_document(self):
+        for before, after, path in (
+            ({"tick": [1]}, {"tick": [2]}, "[1].tick[0]"),
+            ({"tick": 1, "dimension": {"id": 1}}, {"tick": 1, "dimension": {"id": 2}}, "[1].dimension.id"),
+        ):
+            with self.subTest(path=path):
+                left = [{"tick": 0}, before]
+                right = [{"tick": 0}, after]
+                self.assertIsNone(repeatability.first_difference(left, left))
+                self.assertEqual(repeatability.first_difference(left, right),
+                                 ("<document>", path, 1, 2))
+
     def test_json_true_is_not_identical_to_one(self):
         self.assertIsNotNone(repeatability.first_difference({"on": True}, {"on": 1}))
         self.assertIsNone(repeatability.first_difference({"on": True}, {"on": True}))
@@ -103,6 +115,191 @@ class ArtifactFileTests(unittest.TestCase):
                 code = repeatability.main(["check", str(left), str(differing)])
             self.assertEqual(code, 1)
             self.assertIn("tick 2", out.getvalue())
+
+    def test_single_row_jsonl_reports_first_differing_tick_and_field(self):
+        def row(tick, age):
+            return {"tick": tick, "dimension": "minecraft:overworld", "entities": [{"Age": age}]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            left = self.write_jsonl(tmp, "run1.jsonl", [row(30, 20)])
+            for name, rows, expected in (
+                ("missing_tick", [row(30, 20), row(31, 20)],
+                 "first difference at tick 31 (minecraft:overworld), <present>:"),
+                ("changed_age", [row(30, 19)],
+                 "first difference at tick 30 (minecraft:overworld), entities[0].Age: run1=20 run2=19"),
+            ):
+                with self.subTest(case=name):
+                    right = self.write_jsonl(tmp, "run2.jsonl", rows)
+                    result = subprocess.run(
+                        [sys.executable, repeatability.__file__, "check", str(left), str(right), "--json"],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    report = json.loads(result.stdout)
+                    self.assertFalse(report["identical"])
+                    self.assertIn(expected, report["first_difference"])
+
+    def test_single_row_jsonl_does_not_reclassify_json_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, left_text, right_text, field in (
+                ("run.json", '{"tick": 30, "v": 20}', '{"tick": 30, "v": 19}', "v"),
+                ("pretty.jsonl", '{\n"tick": 30, "v": 20\n}', '{\n"tick": 30, "v": 19\n}', "v"),
+                ("metadata.jsonl", '{"v": 20}', '{"v": 19}', "v"),
+            ):
+                with self.subTest(name=name):
+                    left, right = Path(tmp) / ("a-" + name), Path(tmp) / ("b-" + name)
+                    left.write_text(left_text, encoding="utf-8")
+                    right.write_text(right_text, encoding="utf-8")
+                    self.assertEqual(repeatability.compare_artifacts(left, right),
+                                     (False, ("<document>", field, 20, 19)))
+
+    def test_single_row_jsonl_mixed_document_formats_use_document_comparison(self):
+        def check(left, right, expected, difference=None):
+            result = subprocess.run(
+                [sys.executable, repeatability.__file__, "check", str(left), str(right), "--json"],
+                capture_output=True, text=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+            self.assertEqual(result.stderr, "")
+            report = json.loads(result.stdout)
+            self.assertEqual(report["identical"], expected == 0)
+            if difference is None:
+                self.assertIsNone(report["first_difference"])
+            else:
+                self.assertIn(difference, report["first_difference"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            row = {"tick": 30, "hp": 20}
+            left = self.write_jsonl(tmp, "run1.jsonl", [row])
+            check(left, left, 0)
+            check(left, self.write_jsonl(tmp, "run2.jsonl", [row]), 0)
+            for name in ("run2.json", "run2"):
+                right = Path(tmp) / name
+                right.write_text(json.dumps(row), encoding="utf-8")
+                with self.subTest(name=name, identical=True):
+                    check(left, right, 0)
+                    check(right, left, 0)
+                right.write_text(json.dumps({**row, "hp": 19}), encoding="utf-8")
+                with self.subTest(name=name, identical=False):
+                    check(left, right, 1, "<document>, hp: run1=20 run2=19")
+                    check(right, left, 1, "<document>, hp: run1=19 run2=20")
+            # A JSON array of records already uses tick alignment.
+            right = Path(tmp) / "array.json"
+            right.write_text(json.dumps([row]), encoding="utf-8")
+            check(left, right, 0)
+            check(right, left, 0)
+
+    def test_single_row_jsonl_with_container_keys_compares_as_documents(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for field, key in (("tick", {"time": 30}), ("tick", [30]),
+                               ("dimension", {"name": "overworld"}), ("dimension", ["overworld"])):
+                with self.subTest(field=field, key=key):
+                    row = {"tick": 30, "hp": 20, field: key}
+                    left = self.write_jsonl(tmp, "run1.jsonl", [row])
+                    right = self.write_jsonl(tmp, "run2.jsonl", [row])
+                    for changed in (False, True):
+                        with self.subTest(changed=changed):
+                            if changed:
+                                right = self.write_jsonl(tmp, "run2.jsonl", [{**row, "hp": 19}])
+                            result = subprocess.run(
+                                [sys.executable, repeatability.__file__, "check", str(left), str(right), "--json"],
+                                capture_output=True, text=True, timeout=10,
+                            )
+                            self.assertEqual(result.returncode, int(changed), result.stdout + result.stderr)
+                            self.assertEqual(result.stderr, "")
+                            report = json.loads(result.stdout)
+                            self.assertEqual(report["identical"], not changed)
+                            if changed:
+                                self.assertIn("<document>, hp: run1=20 run2=19", report["first_difference"])
+
+    def test_single_row_jsonl_scalar_keys_keep_tick_alignment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for tick in (None, "30", True, 30.25):
+                with self.subTest(tick=tick):
+                    row = {"tick": tick, "dimension": "overworld", "hp": 20}
+                    left = self.write_jsonl(tmp, "run1.jsonl", [row])
+                    right = self.write_jsonl(tmp, "run2.jsonl", [{**row, "hp": 19}])
+                    self.assertEqual(repeatability.compare_artifacts(left, right),
+                                     (False, (f"tick {tick} (overworld)", "hp", 20, 19)))
+            # Grouping treats True and 1 as the same key, but JSON values distinguish them.
+            left = self.write_jsonl(tmp, "run1.jsonl", [{"tick": True}])
+            right = self.write_jsonl(tmp, "run2.jsonl", [{"tick": 1}])
+            identical, found = repeatability.compare_artifacts(left, right)
+            self.assertFalse(identical)
+            self.assertEqual(found[1], "tick")
+            self.assertIs(found[2], True)
+            self.assertIs(type(found[3]), int)
+
+    def test_single_row_jsonl_does_not_align_with_invalid_tick_array(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            row = {"tick": 30}
+            bad = [{"tick": []}]
+            left = self.write_jsonl(tmp, "run1.jsonl", [row])
+            right = Path(tmp) / "array.json"
+            right.write_text(json.dumps(bad), encoding="utf-8")
+            self.assertEqual(repeatability.compare_artifacts(left, right),
+                             (False, ("<document>", "<root>", row, bad)))
+            self.assertEqual(repeatability.compare_artifacts(right, left),
+                             (False, ("<document>", "<root>", bad, row)))
+
+    def test_jsonl_keeps_unicode_separators_inside_nbt_strings(self):
+        def rows(separator):
+            return [{"tick": tick, "dimension": "minecraft:overworld",
+                     "block_entities": [{"type": "minecraft:chest", "pos": [0, 64, 0],
+                                         "data": {"$c": {"Note": {"$str": "before" + separator + "after"}}}}]}
+                    for tick in (1, 2)]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = Path(tmp) / "run1.jsonl", Path(tmp) / "run2.jsonl"
+            def write(path, separator, escaped=False, newline="\n", reverse=False):
+                entries = rows(separator)
+                if reverse:
+                    entries.reverse()
+                path.write_bytes((newline + newline.join(json.dumps(row, ensure_ascii=escaped)
+                                                          for row in entries) + newline).encode("utf-8"))
+
+            write(left, "\u2028")
+            for separator, escaped, newline, reverse, expected in (
+                ("\u2028", False, "\n", False, 0),
+                ("\u2028", True, "\n", True, 0),
+                ("\u2028", False, "\r\n", True, 0),
+                ("\u2029", False, "\n", False, 1),
+                ("\u0085", False, "\r\n", True, 1),
+            ):
+                with self.subTest(separator=repr(separator), escaped=escaped, newline=repr(newline)):
+                    write(right, separator, escaped, newline, reverse)
+                    result = subprocess.run(
+                        [sys.executable, repeatability.__file__, "check", str(left), str(right), "--json"],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                    self.assertEqual(result.stderr, "")
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["identical"], expected == 0)
+                    if expected:
+                        self.assertIn("tick 1 (minecraft:overworld), block_entities[0].data.$c.Note.$str:",
+                                      report["first_difference"])
+                    else:
+                        self.assertIsNone(report["first_difference"])
+                    self.assertTrue(repeatability.load_artifact(left)[1])
+                    self.assertTrue(repeatability.load_artifact(right)[1])
+
+    def test_physical_jsonl_lines_preserve_malformed_log_and_plain_text_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = Path(tmp) / "a.log", Path(tmp) / "b.log"
+            left.write_bytes(b'{"tick":1}\r\n\r\nnot JSON\r\n')
+            right.write_bytes(b'{"tick":1}\n\nnot JSON\n')
+            self.assertFalse(repeatability.load_artifact(left)[1])
+            self.assertFalse(repeatability.load_artifact(right)[1])
+            self.assertEqual(repeatability.compare_artifacts(left, right), (True, None))
+            right.write_text('{"tick":1}\n\nchanged text\n', encoding="utf-8")
+            self.assertEqual(repeatability.compare_artifacts(left, right),
+                             (False, ("line 3", "<line>", "not JSON", "changed text")))
+            left.write_text("one\ntwo\n", encoding="utf-8")
+            right.write_text("one\nthree\n", encoding="utf-8")
+            self.assertEqual(repeatability.compare_artifacts(left, right),
+                             (False, ("line 2", "<line>", "two", "three")))
 
     def test_check_compares_json_scalars_as_values(self):
         cases = [
