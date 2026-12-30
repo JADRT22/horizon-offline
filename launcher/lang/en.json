@@ -2235,5 +2235,10 @@
   "1 native mod will be tried.": "1 native mod will be tried.",
   "{count} native mods will be tried.": "{count} native mods will be tried.",
   "Reports are being sent right now, so nothing was deleted. Try again in a moment.": "Reports are being sent right now, so nothing was deleted. Try again in a moment.",
-  "Nothing was deleted, as the uploads could not be paused: {error}": "Nothing was deleted, as the uploads could not be paused: {error}"
+  "Nothing was deleted, as the uploads could not be paused: {error}": "Nothing was deleted, as the uploads could not be paused: {error}",
+  "No offline account yet.": "No offline account yet.",
+  "Offline (cracked) accounts": "Offline (cracked) accounts",
+  "Play without a Microsoft account. Name must follow Minecraft's rules.": "Play without a Microsoft account. Name must follow Minecraft's rules.",
+  "Player name": "Player name",
+  "Selected": "Selected"
 }
