@@ -4586,7 +4586,7 @@ fn releases_and_updates_with(
     on_releases(Ok((releases, list_links(list))));
     Ok(Updates {
         horizon,
-        launcher: launcher_update(&launchers(list)),
+        launcher: None, // offline fork: never offer an upstream launcher update
     })
 }
 
